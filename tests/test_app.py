@@ -1014,10 +1014,7 @@ def test_no_video_channel():
     # (映像, 秒): 通過（起点）→ 短い砂嵐 → 通過（周回。セッションは続いている）→ 長い砂嵐でクリア → 通過（起点）
     plan = [(MARKER, 0.3), (CLEAR, 0.4), ("snow", 0.3), (CLEAR, 0.2), (MARKER, 0.3), (CLEAR, 0.4), ("snow", 2.0),
             (CLEAR, 0.4), (MARKER, 0.3), (CLEAR, 0.4)]
-    frames = []
-    for what, sec in plan:
-        for i in range(int(sec * 30)):
-            frames.append(snows[i % 4] if isinstance(what, str) else what)
+    ends = np.cumsum([sec for _, sec in plan])      # 映像は枚数ではなく経過時間で選ぶ（ループが遅いマシンでも同じ流れ）
     calls = []
 
     class Det:
@@ -1034,10 +1031,14 @@ def test_no_video_channel():
 
         def read(self):
             time.sleep(1 / 30)
-            if self.i >= len(frames):
-                return True, CLEAR
+            now = time.monotonic()
+            self.t0 = getattr(self, "t0", now)
+            k = int(np.searchsorted(ends, now - self.t0, side="right"))
             self.i += 1
-            return True, frames[self.i - 1]
+            if k >= len(plan):
+                return True, CLEAR
+            what = plan[k][0]
+            return True, (snows[self.i % 4] if isinstance(what, str) else what)
 
         def release(self):
             pass
