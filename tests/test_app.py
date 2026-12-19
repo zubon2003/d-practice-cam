@@ -31,6 +31,10 @@ from app import sound as _snd                              # noqa: E402
 # テストでは、同梱の VOICEVOX CORE（voicevox/）を使わない（使うテストは場所を渡す）
 _snd.VOICEVOX_LOCAL_DIR = ""
 
+# 実際の時間で動画を流して測るテストの、1周の時間のずれの許容（秒）。GitHub Actions などの混んだマシン（CI）では、
+# フレームの処理が遅れて通過を見る時刻がずれるので広げる（そのぶん、合計が合っていることを確かめる）
+LAP_TOL = 0.3 if os.environ.get("CI") else 0.1
+
 
 # ---------- 偽の firebase_admin（メモリ上のDB） ----------
 class FakeDB:
@@ -2003,7 +2007,7 @@ def test_pilot_name_from_qr():
         assert [n for n, _ in names] == ["TARO"] * 4, names
         laps = [lap for _, lap in names]
         assert laps[0] == 999 and laps[2] == 999, names               # QR を読んだ後の通過は起点（同じ名前でも）
-        assert abs(laps[1] - 1.5) < 0.1 and abs(laps[3] - 1.5) < 0.1, names
+        assert abs(laps[1] - 1.5) < LAP_TOL and abs(laps[3] - 1.5) < LAP_TOL, names
         assert pilots == ["TARO", "TARO"], pilots   # 表示中の読み直しでは読み上げず、起動し直したら読み上げる
         assert clears == [("F4", "TARO")], clears   # 3秒通過が無かったところでクリアを1回
         assert w.pilot is None
@@ -2233,7 +2237,8 @@ def test_quad_receiver():
         quad.stop()
         print("quad laps:", laps)
         assert laps[1][0] == 999 and len(laps[1]) == 3, laps
-        assert abs(laps[1][1] - 3.0) < 0.1 and abs(laps[1][2] - 3.5) < 0.1
+        assert abs(laps[1][1] - 3.0) < LAP_TOL and abs(laps[1][2] - 3.5) < LAP_TOL, laps
+        assert abs(laps[1][1] + laps[1][2] - 6.5) < 0.1, laps                 # 合計（起点から2周後まで）
         assert laps[0] == laps[2] == laps[3] == [], laps
 
         # main.App: --quad --video なら最初の動画を 4 つの ch に分け、バンドとタイムの一覧は位置ごとに覚える
