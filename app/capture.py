@@ -272,21 +272,25 @@ class ChannelWorker:
         """QR とパイロットのマーカーを探すスレッド。最新のフレームだけを読むので、遅れても取り込み・ゲートの検出は待たない。"""
         seen = -1
         while not self._stop.wait(self.qr_interval):
-            with self.lock:
-                self._check_idle(time.monotonic(), False)
-                frame, seq = self.frame, self._seq
-                standby = self._standby()
-            self._notify_clear()
-            if frame is None or seq == seen or (self.video and self.video.kind):     # 砂嵐の間は読まない
-                continue
-            seen = seq
-            name, pts = self.qr.read(frame) if self.qr else ("", None)
-            how = "QR"
-            if not name and standby and self.pilot_markers:
-                name, no, pts = self.pilot_markers.read(frame)
-                how = f"markers (No.{no})"
-            if name:
-                self._set_pilot(name, pts, how)
+            seen = self._qr_step(seen)
+
+    def _qr_step(self, seen: int) -> int:
+        """QR とパイロットのマーカーを1回探す。seen は前に読んだフレーム番号。読んだフレーム番号を返す。"""
+        with self.lock:
+            self._check_idle(time.monotonic(), False)
+            frame, seq = self.frame, self._seq
+            standby = self._standby()
+        self._notify_clear()
+        if frame is None or seq == seen or (self.video and self.video.kind):     # 砂嵐の間は読まない
+            return seen
+        name, pts = self.qr.read(frame) if self.qr else ("", None)
+        how = "QR"
+        if not name and standby and self.pilot_markers:
+            name, no, pts = self.pilot_markers.read(frame)
+            how = f"markers (No.{no})"
+        if name:
+            self._set_pilot(name, pts, how)
+        return seq
 
     def _set_pilot(self, name: str, pts, how: str):
         """QR かパイロットのマーカーで読んだ名前をこの ch のパイロットにする。"""

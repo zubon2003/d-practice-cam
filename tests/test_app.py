@@ -229,16 +229,9 @@ def test_pilot_markers():
                           pilot_registry=registry)
         assert w._qr_thread is not None and w.qr is None              # QR を切ってもマーカーは読む
         w.frame, w._seq = frame, 1
-        w._stop.set()                                                 # 1回だけ回す
-        def once():
-            w._stop.clear()
-            t = threading.Thread(target=w._qr_run)
-            t.start()
-            time.sleep(w.qr_interval * 1.5)
-            w._stop.set()
-            t.join()
+        def once():                                                   # QR とマーカーを1回探す（新しいフレームとして）
+            w._qr_step(-1)
             w._seq += 1
-        w.qr_interval = 0.05
         once()
         assert w.pilot == "ZUBON" and pilots == ["ZUBON"]
         # 計測中でスタートした後（飛行中）は、マーカーが見えても変えない

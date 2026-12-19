@@ -11,9 +11,9 @@ jobs:
     runs-on: macos-latest      # Apple Silicon
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
@@ -36,7 +36,7 @@ jobs:
       - name: Smoke test (.app)
         run: python -X utf8 tools/mac_smoke.py --app
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: d-practice-cam-mac
           path: dist/mac/*.zip
