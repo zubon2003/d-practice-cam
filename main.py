@@ -5,6 +5,9 @@ Firebase への送信は隠し機能（firebase.yaml と鍵を置いたときだ
 使い方:
     python main.py                      # 受信器を自動検索して起動
     python main.py --video a.mp4 b.mp4  # 受信器の代わりに動画ファイルで試す
+    python main.py --quad --video q.mp4 # HDMI 4 in 1 受信器（2×2 の4分割）の代わりに動画ファイルで試す
+    python main.py --quad --fps 60      # HDMI キャプチャを 60fps で取り込む（設定より優先）
+    python main.py --rank-video c.mp4   # ランキングのカメラの代わりに動画ファイルを出す（試す用）
     d-practice-cam.exe --debug        # exe でコンソールを出してログを見る（debug.bat）
 """
 from __future__ import annotations
@@ -17,6 +20,7 @@ import threading
 import time
 
 import cv2
+import numpy as np
 
 from app.capture import ChannelWorker, PassEvent
 from app.config import FIREBASE_BUILT, Config
@@ -32,7 +36,10 @@ from app.i18n import set_language
 from app.laplog import LAPS_DIR, LapLog
 from app.ranking import render_ranking
 from app.sound import SoundPlayer
-from app.receivers import find_receivers, has_device_names, signature
+from app.quad import POSITIONS as QUAD_POSITIONS, QuadSource, tile_rects
+from app.pilot_markers import PILOT_FILE, PilotRegistry
+from app.rank_camera import RankCamera, find_camera
+from app.receivers import find_receivers, has_device_names, list_devices, signature
 from app import ui
 from app.version import VERSION
 
@@ -44,16 +51,26 @@ BASE_DIR = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else 
 log = logging.getLogger(APP_NAME)
 LAP_ANNOUNCE_MAX = 60.0    # これ以上のラップはタイムをアナウンスしない
 ERROR_SOUND_MIN = 3.0      # minLap 以下の通過でも、これ以下（ゲートの二重検出など）は errorlap の音を鳴らさない
+COMBINED_W, COMBINED_H = 1920, 1080   # ランキングをメイン画面の右に出すときのウィンドウの大きさ
+RANK_COLUMN_RATIO = 0.25    # そのときのランキングの列の幅（ウィンドウの幅に対する割合。1920 なら 480）
+RANK_COLUMN_MIN_W = 300
+MAIN_MIN_W = 640            # これより狭くなるならランキングの列を出さない
 DELETE_KEYS = (0x2E0000, 8)  # 選んだラップを無効にする/戻すキー（cv2.waitKeyEx の Delete、Backspace）
 
 
 class App:
-    def __init__(self, config: Config, videos: list[str] | None = None):
+    def __init__(self, config: Config, videos: list[str] | None = None, quad: bool = False,
+                 fps: int | None = None, rank_video: str | None = None):
         self.config = config
         self.videos = videos or []
+        self.force_quad = quad              # --quad: 設定に関係なく 4 分割で使う
+        self.force_fps = fps                # --fps: HDMI キャプチャの fps（設定より優先）
+        self.quad: QuadSource | None = None     # HDMI 4 in 1 受信器の映像を読んで 4 つに分けるもの
         set_language(config.ui_language())      # 設定画面・バンドの選択（Tk）の言語
         self.fb = FirebaseSync(config)
         self.sound = SoundPlayer(config)
+        # ArUco のマーカー2つ（ID 5〜49）で見分けるパイロットの登録（config.yaml と同じフォルダの pilot.yaml）
+        self.pilots = PilotRegistry(os.path.join(os.path.dirname(os.path.abspath(config.path)), PILOT_FILE))
         self.laprf = None                   # LapRF で通過を知らせるサーバー（laprf.enabled のときだけ）
         self.workers: list[ChannelWorker] = []
         self.measuring = False
@@ -70,11 +87,95 @@ class App:
         self.sb_drag = None                 # スクロールバーのつまみをドラッグ中なら (ch, つまみの上端からつかんだ所までの画素)
         # ランキングの別ウィンドウ（ファイルの全ラップから計算する）
         self.show_ranking = True            # K キーで開く/閉じる
+        self.rank_video = rank_video        # --rank-video: ランキングのカメラの代わりの動画ファイル
+        self.rank_camera: RankCamera | None = None  # ランキングのウィンドウに出す2台目のカメラ
+        self.rank_camera_msg = ""           # カメラが見つからないときの説明（ランキングのウィンドウに出す）
+        self.rank_column_state: dict = {}   # メイン画面の右のランキングの列（描いた表のキャッシュ）
+        self.win_size = (COMBINED_W, COMBINED_H) if self.ranking_in_main() else (ui.CANVAS_W, ui.CANVAS_H)
         self.current_sig = None             # いま使っている受信器の組み合わせ
         self.rescan_requested = threading.Event()
         self._quit = threading.Event()
 
     # ---------- 受信器 ----------
+    def quad_mode(self) -> bool:
+        """HDMI 4 in 1 受信器（2×2 の4分割を HDMI キャプチャで取り込む）を使うか。"""
+        return self.force_quad or bool(self.config.quad.get("enabled"))
+
+    def find_devices(self, verbose: bool = True) -> list:
+        """いまの設定で使う映像デバイス。4 分割なら HDMI キャプチャ1台、ふだんは USB 受信器を最大4台。
+        ランキングのカメラに選んだデバイスは外す（同じ型のカメラを受信器にも使っていることがあるため）。"""
+        devices = list_devices()
+        cam = self.rank_camera_device(devices)
+        if cam is not None:
+            devices = [d for d in devices if (d.index, d.path) != (cam.index, cam.path)]
+        if self.quad_mode():
+            return find_receivers(self.config.quad.get("device_names", []), 1, devices, verbose=verbose)
+        rx = self.config.receiver
+        return find_receivers(rx.get("device_names", []), int(rx.get("max_count", 4)), devices, verbose=verbose)
+
+    def rank_camera_device(self, devices=None):
+        """ランキングのカメラに使うデバイス。オフ・動画ファイルで試すとき・見つからないときは None。"""
+        cfg = self.config.rank_camera
+        if not cfg.get("enabled") or self.rank_video_path():
+            return None
+        return find_camera(cfg, devices)
+
+    def rank_video_path(self) -> str:
+        """ランキングのカメラの代わりに流す動画ファイル（--rank-video か、設定で「動画ファイル」を選んだとき）。"""
+        if self.rank_video:
+            return self.rank_video
+        cfg = self.config.rank_camera
+        if cfg.get("enabled") and cfg.get("source") == "file":
+            return str(cfg.get("video_file") or "")
+        return ""
+
+    def start_rank_camera(self):
+        """ランキングのカメラを（開き直して）読み始める。設定でオフなら止める。"""
+        self.stop_rank_camera()
+        cfg = self.config.rank_camera
+        self.rank_camera_msg = ""
+        if not self.rank_camera_enabled():
+            return
+        video = self.rank_video_path()
+        if video:
+            if not os.path.isfile(video):
+                self.rank_camera_msg = f"Video file not found: {os.path.basename(video)}"
+                log.warning("Ranking video file not found: %s", video)
+                return
+            self.rank_camera = RankCamera(video, None, cfg, os.path.basename(video))
+        elif cfg.get("source") == "file":
+            self.rank_camera_msg = "Video file not chosen"
+            return
+        else:
+            d = self.rank_camera_device()
+            if d is None:
+                self.rank_camera_msg = f"Camera not found: {cfg.get('device_name') or cfg.get('device_path')}"
+                log.warning("Ranking camera not found (name: %s, path: %s)", cfg.get("device_name"),
+                            cfg.get("device_path"))
+                return
+            self.rank_camera = RankCamera(d.index, d.backend, cfg, d.name)
+        self.rank_camera.start()
+
+    def rank_camera_enabled(self) -> bool:
+        """ランキングのウィンドウにカメラを出すか（--rank-video なら設定に関係なく出す）。"""
+        return bool(self.config.rank_camera.get("enabled") or self.rank_video)
+
+    def stop_rank_camera(self):
+        cam, self.rank_camera = self.rank_camera, None
+        if cam:
+            cam.stop()
+
+    def start_quad(self, src, backend, name: str, key: str) -> list:
+        """4 分割の映像を読み始め、ch1〜ch4 の (source, backend, 名前, キー) を返す。
+        キーはバンドとタイムの一覧を覚えるためのもの（4 分割の位置ごとに分ける）。"""
+        qc = dict(self.config.quad)
+        if self.force_fps:
+            qc["fps"] = self.force_fps
+        self.quad = QuadSource(src, backend, qc, tile_rects(qc))
+        self.quad.start()
+        log.info("HDMI 4-in-1 receiver: %s (2x2 split, %s fps requested)", name, qc.get("fps", 30))
+        return [(self.quad.tile(n), None, f"{name} {QUAD_POSITIONS[n]}", f"{key}#quad{n + 1}") for n in range(4)]
+
     def scan(self):
         # 検索し直しても、同じ受信器で読んだパイロット名は引き継ぐ
         pilots = {w.path or str(w.source): w.pilot_state() for w in self.workers}
@@ -82,21 +183,31 @@ class App:
         aru = self.config.aruco
         flicker = aru.get("flicker_ms", 200)
         sources = []
-        if self.videos:
+        if self.videos and self.quad_mode():
+            v = self.videos[0]
+            sources = self.start_quad(v, None, os.path.basename(v), os.path.basename(v))
+        elif self.videos:
             sources = [(v, None, os.path.basename(v), "") for v in self.videos[:4]]
         else:
-            rx = self.config.receiver
-            found = find_receivers(rx.get("device_names", []), int(rx.get("max_count", 4)))
+            found = self.find_devices()
             self.current_sig = signature(found)
-            sources = [(r.index, r.backend, r.name, r.path) for r in found]
-            self.message = None if found else \
-                f"No receiver found (device names: {', '.join(rx.get('device_names', []))})"
+            if self.quad_mode():
+                names = self.config.quad.get("device_names", [])
+                if found:
+                    r = found[0]
+                    sources = self.start_quad(r.index, r.backend, r.name, r.path or f"device{r.index}")
+                self.message = None if found else \
+                    f"No HDMI capture found for the 4-in-1 receiver (device names: {', '.join(names)})"
+            else:
+                sources = [(r.index, r.backend, r.name, r.path) for r in found]
+                self.message = None if found else \
+                    f"No receiver found (device names: {', '.join(self.config.receiver.get('device_names', []))})"
         for ch, (src, backend, name, path) in enumerate(sources):
             det = make_detector(aru)
             w = ChannelWorker(ch, self.config.band_for_receiver(ch, path), src, backend,
                               self.config.capture, det, flicker, self.on_lap, self.fb.min_lap,
                               name, path, self.on_ignored, self.config.qr, self.on_pilot, self.on_clear,
-                              aru.get("appear_ms", 30), self.config.data.get("no_video"))
+                              aru.get("appear_ms", 30), self.config.data.get("no_video"), self.pilots)
             if (path or str(src)) in pilots:
                 w.restore_pilot(*pilots[path or str(src)])
             w.start()
@@ -114,9 +225,7 @@ class App:
             if self.measuring or self.rescan_requested.is_set() or (not named and self.workers):
                 continue
             try:
-                rx = self.config.receiver
-                found = find_receivers(rx.get("device_names", []), int(rx.get("max_count", 4)),
-                                       verbose=False)
+                found = self.find_devices(verbose=False)
             except Exception as e:
                 log.debug("Auto scan failed: %s", e)
                 continue
@@ -218,6 +327,9 @@ class App:
         for w in self.workers:
             w.stop()
         self.workers = []
+        quad, self.quad = self.quad, None
+        if quad:
+            quad.stop()
 
     # ---------- LapRF ----------
     def restart_laprf(self):
@@ -378,7 +490,11 @@ class App:
         if changed["laprf"]:
             self.restart_laprf()
         ui.set_theme(self.config.data.get("display", {}).get("theme", ui.DEFAULT_THEME))
-        if changed["receivers"] or changed["aruco"] or qr_changed:
+        if changed.get("rank_camera"):
+            self.start_rank_camera()
+        if changed.get("layout") and not self.fullscreen:     # ランキングの出し方を変えたら、ウィンドウの大きさも合わせる
+            cv2.resizeWindow(WIN, *((COMBINED_W, COMBINED_H) if self.ranking_in_main() else (ui.CANVAS_W, ui.CANVAS_H)))
+        if changed["receivers"] or changed["aruco"] or qr_changed or changed.get("rank_camera_device"):
             self.scan()             # QR の設定は受信器を開き直すと反映（パイロット名は引き継ぐ）
 
     def toggle_theme(self):
@@ -393,7 +509,7 @@ class App:
         """メイン画面のウィンドウを開く（×ボタンの後に終了をキャンセルしたときも開き直す）。"""
         cv2.namedWindow(WIN, cv2.WINDOW_NORMAL)
         cv2.setWindowTitle(WIN, f"{APP_NAME} {VERSION}")
-        cv2.resizeWindow(WIN, ui.CANVAS_W, ui.CANVAS_H)
+        cv2.resizeWindow(WIN, *((COMBINED_W, COMBINED_H) if self.ranking_in_main() else (ui.CANVAS_W, ui.CANVAS_H)))
         cv2.setMouseCallback(WIN, self.on_mouse)
         if self.fullscreen:
             cv2.setWindowProperty(WIN, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
@@ -424,9 +540,44 @@ class App:
         except (TypeError, ValueError):
             return rk.ENDURANCE_SEC
 
+    def ranking_in_main(self) -> bool:
+        """ランキングをメイン画面の右の列に出すか（display.ranking_in_main。オフなら別ウィンドウ）。"""
+        return bool((self.config.data.get("display") or {}).get("ranking_in_main", True))
+
+    def ranking_image(self, state: dict, w: int, h: int, column: bool) -> np.ndarray:
+        """ランキングの画像（w×h）。表はラップが変わったときだけ描き直し（state にとっておく）、
+        カメラがオンなら新しいフレームを毎回重ねる。column はメイン画面の右の列（カメラの下も表を縦に4つ）。"""
+        camera = self.rank_camera_enabled()
+        sec = self.endurance_sec()
+        key = (self.laplog.ver, w, h, sec, ui.theme().name, camera, column)
+        if state.get("key") != key:
+            r = self.laplog.ranking(sec)
+            state["base"] = render_ranking(r[0], r[1], r[2], sec, w, h, consecutive2=r[5], camera=camera,
+                                           column=column)
+            state["key"] = key
+        if not camera:
+            return state["base"]
+        img = state["base"].copy()
+        cam = self.rank_camera
+        frame = None
+        if cam and not cam.no_signal():
+            _, frame = cam.latest()
+        rk.draw_camera(img, rk.camera_rect(w, h, column), frame, cam.label() if cam else "",
+                       self.rank_camera_msg or "NO SIGNAL")
+        return img
+
+    def rank_column_w(self, win_w: int) -> int:
+        """メイン画面の右のランキングの列の幅。出さないときは 0。"""
+        if not (self.ranking_in_main() and self.show_ranking):
+            return 0
+        w = max(RANK_COLUMN_MIN_W, round(win_w * RANK_COLUMN_RATIO))
+        return w if win_w - w >= MAIN_MIN_W else 0
+
     def update_ranking_window(self, state: dict):
-        """ランキングの別ウィンドウを開く・描き直す。× で閉じられたら K キーまで開かない。"""
-        if not self.show_ranking:
+        """ランキングの別ウィンドウを開く・描き直す（ランキングをメイン画面に出すときは使わない）。
+        × で閉じられたら K キーまで開かない。カメラがオンなら上にカメラ、下に表を 2×2。"""
+        camera = self.rank_camera_enabled()
+        if not self.show_ranking or self.ranking_in_main():
             if state.get("open"):
                 cv2.destroyWindow(RANK_WIN)
                 state.clear()
@@ -435,28 +586,33 @@ class App:
             self.show_ranking = False       # × で閉じた
             state.clear()
             return
-        if not state.get("open"):
-            cv2.namedWindow(RANK_WIN, cv2.WINDOW_NORMAL)
-            cv2.resizeWindow(RANK_WIN, rk.WIN_W, rk.WIN_H)
-            state["open"] = True
+        def_w, def_h = (rk.CAM_WIN_W, rk.CAM_WIN_H) if camera else (rk.WIN_W, rk.WIN_H)
+        if not state.get("open") or state.get("camera") != camera:
+            if not state.get("open"):
+                cv2.namedWindow(RANK_WIN, cv2.WINDOW_NORMAL)
+            cv2.resizeWindow(RANK_WIN, def_w, def_h)
+            state.clear()
+            state.update(open=True, camera=camera)
         try:
             _, _, w, h = cv2.getWindowImageRect(RANK_WIN)
         except cv2.error:
             w = h = 0
         if w < 300 or h < 100:
-            w, h = rk.WIN_W, rk.WIN_H
-        sec = self.endurance_sec()
-        key = (self.laplog.ver, w, h, sec, ui.theme().name)
-        if state.get("key") == key:
-            return
-        best, consecutive, end = self.laplog.ranking(sec)[:3]
-        cv2.imshow(RANK_WIN, render_ranking(best, consecutive, end, sec, w, h))
-        state["key"] = key
+            w, h = def_w, def_h
+        cam = self.rank_camera
+        mark = (state.get("key"), cam.seq if cam else -1, cam is None or cam.no_signal())
+        if state.get("mark") == mark and state.get("size") == (w, h) and \
+                state.get("ver") == (self.laplog.ver, ui.theme().name, self.endurance_sec()):
+            return                          # 何も変わっていない
+        cv2.imshow(RANK_WIN, self.ranking_image(state, w, h, False))
+        state.update(mark=(state.get("key"), cam.seq if cam else -1, cam is None or cam.no_signal()), size=(w, h),
+                     ver=(self.laplog.ver, ui.theme().name, self.endurance_sec()))
 
     # ---------- メインループ ----------
     def run(self):
         self.fb.connect()
         self.fb.ensure_day_node()            # 起動時にも日付ノードを確認
+        self.start_rank_camera()
         self.scan()
         self.restart_laprf()
         threading.Thread(target=self.auto_scan_loop, name="auto-scan", daemon=True).start()
@@ -486,13 +642,20 @@ class App:
                     except cv2.error:
                         win_w = win_h = 0
                     if win_w < 320 or win_h < 240:     # 最小化中など
-                        win_w, win_h = ui.view().w, ui.view().h
-                    ui.set_view(win_w, win_h, len(self.workers))
+                        win_w, win_h = self.win_size
+                    self.win_size = (win_w, win_h)
+                    # ランキングをメイン画面に出すときは、右の列をランキングにし、残りの幅でメイン画面を描く
+                    col_w = self.rank_column_w(win_w)
+                    ui.set_view(win_w - col_w, win_h, len(self.workers))
                     rank = self.laplog.ranking(self.endurance_sec())
                     img = ui.render(self.workers, self.measuring, self.started_at, self.fb.status,
                                     self.fb.pending, self.config.firebase["root"], self.message, self.fb.local,
                                     pacer.low_fps if pacer.low else None, self.lap_lists(),
                                     rank[3], VERSION, rank[4])
+                    if col_w:
+                        col = self.ranking_image(self.rank_column_state, col_w, img.shape[0], True)
+                        img = np.hstack([img, col])
+                        cv2.line(img, (win_w - col_w, 0), (win_w - col_w, img.shape[0]), ui.theme().line, 2)
                     cv2.imshow(WIN, img)
                 self.update_ranking_window(rank_state)
                 key_ex = cv2.waitKeyEx(15)          # Delete は下位8ビットに入らないので waitKeyEx
@@ -511,6 +674,8 @@ class App:
                     self.toggle_theme()
                 elif key in (ord("k"), ord("K")):     # ランキングの別ウィンドウを開く/閉じる
                     self.show_ranking = not self.show_ranking
+                elif key in (ord("c"), ord("C")) and self.rank_camera:    # ランキングのカメラの残像を消す
+                    self.rank_camera.reset_trail()
                 elif key in (ord("r"), ord("R")) and not self.measuring:
                     self.scan()
                 elif key in (ord("s"), ord("S")) and not self.measuring:
@@ -530,21 +695,63 @@ class App:
             if self.laprf:
                 self.laprf.stop()
             self.stop_workers()
+            self.stop_rank_camera()
             cv2.destroyAllWindows()
 
 
+# Mac の .app を初めて起動したときに、.app の中から書類フォルダの d-practice-cam にコピーするもの（あれば上書きしない）
+MAC_SEED = ("sound", "docs", "pilot.example.yaml", "README.md", "README_jp.md", "LICENSE")
+
+
+def data_dir() -> str:
+    """config.yaml・ログ・ラップ・pilot.yaml などを置くフォルダ。ふつうは exe（main.py）の隣。
+    Mac の .app は中を書き換えられない（署名が壊れる・ダウンロードした .app は読み込み専用の場所で動くことがある）ので、
+    書類フォルダの d-practice-cam にする。"""
+    if getattr(sys, "frozen", False) and sys.platform == "darwin":
+        d = os.path.join(os.path.expanduser("~"), "Documents", APP_NAME)
+        os.makedirs(d, exist_ok=True)
+        seed_data_dir(getattr(sys, "_MEIPASS", BASE_DIR), d)
+        return d
+    return BASE_DIR
+
+
+def seed_data_dir(src: str, dest: str, names=MAC_SEED) -> None:
+    """src にある names を dest にコピーする。dest にすでにあるファイルは残す（ユーザーが変えたものを消さない）。"""
+    import shutil
+    for name in names:
+        s = os.path.join(src, name)
+        if os.path.isdir(s):
+            for top, _, files in os.walk(s):
+                rel = os.path.relpath(top, src)
+                os.makedirs(os.path.join(dest, rel), exist_ok=True)
+                for fn in files:
+                    t = os.path.join(dest, rel, fn)
+                    if not os.path.exists(t):
+                        shutil.copy2(os.path.join(top, fn), t)
+        elif os.path.isfile(s) and not os.path.exists(os.path.join(dest, name)):
+            shutil.copy2(s, os.path.join(dest, name))
+
+
 def main(argv=None):
+    base = data_dir()
+    if argv is None:        # 古い macOS は Finder から開くと -psn_... を渡してくる
+        argv = [a for a in sys.argv[1:] if not a.startswith("-psn_")]
     p = argparse.ArgumentParser(description=APP_NAME)
-    p.add_argument("--config", default=os.path.join(BASE_DIR, "config.yaml"))
+    p.add_argument("--config", default=os.path.join(base, "config.yaml"))
     p.add_argument("--video", nargs="+", help="video files to use instead of receivers (for testing, up to 4)")
+    p.add_argument("--quad", action="store_true",
+                   help="use an HDMI 4-in-1 receiver (2x2 split) regardless of the settings; with --video, split the first file")
+    p.add_argument("--fps", type=int, choices=(30, 60),
+                   help="frame rate of the HDMI capture for the 4-in-1 receiver (overrides the settings)")
+    p.add_argument("--rank-video", help="video file to show in the ranking window instead of the ranking camera (for testing)")
     p.add_argument("--log", default="INFO")
     p.add_argument("--debug", action="store_true", help="open a console and show the log (for the exe; log level DEBUG)")
     p.add_argument("--version", action="version", version=f"{APP_NAME} {VERSION}")
     args = p.parse_args(argv)
 
-    if args.debug and sys.stdout is None:
+    if args.debug and sys.stdout is None and sys.platform.startswith("win"):
         open_console()
-    handlers = [logging.FileHandler(os.path.join(BASE_DIR, f"{APP_NAME}.log"), encoding="utf-8")]
+    handlers = [logging.FileHandler(os.path.join(base, f"{APP_NAME}.log"), encoding="utf-8")]
     if sys.stdout is not None:      # コンソールの無い exe では画面には出さない
         handlers.append(logging.StreamHandler(sys.stdout))
     logging.basicConfig(
@@ -631,7 +838,7 @@ def run_app(args):
     if not make_missing_voice(config):      # 日本語の声を作り終わるまでは始めない
         return
     confirm_clear_laps(laps_folder(config))
-    App(config, args.video).run()
+    App(config, args.video, args.quad, args.fps, args.rank_video).run()
 
 
 if __name__ == "__main__":

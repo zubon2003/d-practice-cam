@@ -10,12 +10,16 @@ speech.pilot_dir（sound/pilot。Git の管理外）に置く。パイロット�
 パイロット名の読み（speech.readings。名前 → 読み。設定画面の「Pilot name readings」タブ）は日本語だけで使い、
 名前.wav を作るときと、日本語の音声合成で名前を読むときに、名前の代わりに読ませる。
 アナウンス中に lap 音・errorlap 音が来たら、アナウンスを止めて音を先に鳴らす。
+
+Mac では、wav を afplay で鳴らし、音声合成は say コマンドを使う（MacSayVoice。SAPI と同じ呼び方にしてある）。
 """
 from __future__ import annotations
 
 import logging
 import os
 import queue
+import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -115,17 +119,90 @@ def make_voicevox_name_wav(name: str, pilot_dir: str, local_dir: str, text: str 
     return path
 
 
+IS_MAC = sys.platform == "darwin"
+# Mac の say の声を言語で探すときの地域（en は米・英・豪の順）
+MAC_VOICE_LANG = {"ja": ("ja_JP",), "en": ("en_US", "en_GB", "en_AU")}
+_SAY_LINE = re.compile(r"^(.+?)\s+([a-z]{2,3}_[A-Za-z0-9]+)\s+#")
+
+
+def mac_voices() -> list[tuple[str, str]]:
+    """Mac の say の声 [(名前, 地域)]。say -v ? の出力から読む。"""
+    try:
+        out = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    voices = []
+    for line in out.splitlines():
+        m = _SAY_LINE.match(line)
+        if m:
+            voices.append((m.group(1).strip(), m.group(2)))
+    return voices
+
+
+class MacSayVoice:
+    """Mac の say コマンドを、SAPI の SpVoice と同じ呼び方（Speak / WaitUntilDone）で使えるようにしたもの。"""
+
+    def __init__(self):
+        self.voice = ""             # say -v に渡す声の名前（空なら Mac の既定の声）
+        self._proc = None
+
+    def select(self, want: str, language: str = "ja") -> None:
+        voices = mac_voices()
+        if want:
+            hit = [n for n, _ in voices if want.lower() in n.lower()]
+        else:
+            hit = [n for region in MAC_VOICE_LANG.get(language, MAC_VOICE_LANG["ja"]) for n, r in voices if r == region]
+        self.voice = hit[0] if hit else ""
+        if hit:
+            log.info("Speech voice: %s", self.voice)
+        else:
+            log.warning("Speech voice %s not found, using the default voice", want or f"({language})")
+
+    def _args(self) -> list[str]:
+        return ["say"] + (["-v", self.voice] if self.voice else [])
+
+    def Speak(self, text: str, flags: int = 0):  # noqa: N802（SAPI と同じ名前）
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+        self._proc = None
+        if not text:
+            return
+        self._proc = subprocess.Popen(self._args() + [text])
+        if not flags & SVSF_ASYNC:
+            self._proc.wait()
+
+    def WaitUntilDone(self, ms: int) -> bool:  # noqa: N802
+        if self._proc is None:
+            return True
+        try:
+            self._proc.wait(timeout=ms / 1000.0)
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+
+    def save_wav(self, text: str, path: str) -> None:
+        """text を読んだ wav（16bit モノラル 24kHz。sound/voice の wav と同じ形式）を path に書く。"""
+        subprocess.run(self._args() + ["-o", path, "--file-format=WAVE", "--data-format=LEI16@24000", text],
+                       check=True, timeout=30)
+
+
 def make_sapi_name_wav(name: str, pilot_dir: str, voice, text: str | None = None) -> str | None:
-    """Windows の音声合成（SAPI。voice はこのスレッドで作った SpVoice）で pilot_dir に「名前.wav」を作る。
-    text は読ませる文（名前の読み。None なら名前）。
+    """Windows の音声合成（SAPI。voice はこのスレッドで作った SpVoice）か、Mac の say（MacSayVoice）で
+    pilot_dir に「名前.wav」を作る。text は読ませる文（名前の読み。None なら名前）。
     形式は sound/voice の wav と同じ 16bit モノラル 24kHz（つないで1回で鳴らせるように）。作れなければ None。"""
     if not pilot_dir or not name_ok(name) or not voice:
         return None
     path = os.path.join(pilot_dir, f"{name}.wav")
     tmp = os.path.join(pilot_dir, f"{name}.tmp.wav")
     try:
-        import comtypes.client
         os.makedirs(pilot_dir, exist_ok=True)
+        if isinstance(voice, MacSayVoice):
+            voice.save_wav(text or name, tmp)
+            trim_silence(tmp)
+            os.replace(tmp, path)
+            log.info("Created %s with speech synthesis", path)
+            return path
+        import comtypes.client
         fmt = comtypes.client.CreateObject("SAPI.SpAudioFormat")
         fmt.Type = SAFT_24KHZ_16BIT_MONO
         stream = comtypes.client.CreateObject("SAPI.SpFileStream")
@@ -367,6 +444,14 @@ class SoundPlayer:
             if not self._fx.empty():
                 return
             if kind == "file":
+                if IS_MAC:          # afplay で鳴らし、lap 音が来たら止める
+                    proc = subprocess.Popen(["afplay", arg])
+                    while proc.poll() is None:
+                        if not self._fx.empty():
+                            proc.terminate()
+                            return
+                        time.sleep(0.02)
+                    continue
                 if not sys.platform.startswith("win"):
                     self._play(arg)
                     continue
@@ -407,7 +492,9 @@ class SoundPlayer:
 
     @staticmethod
     def _create_voice():
-        """Windows の音声合成（SAPI）。"""
+        """Windows の音声合成（SAPI）。Mac は say コマンド（MacSayVoice）。"""
+        if IS_MAC:
+            return MacSayVoice()
         try:
             import comtypes
             import comtypes.client
@@ -420,6 +507,9 @@ class SoundPlayer:
     @staticmethod
     def _select_voice(voice, want: str, language: str = "ja"):
         """声を選ぶ。want が空なら、アナウンスの言語の声。"""
+        if isinstance(voice, MacSayVoice):
+            voice.select(want, language)
+            return
         lists = [voice.GetVoices()] if want else \
             [voice.GetVoices(f"Language={c}") for c in VOICE_LANG.get(language, VOICE_LANG["ja"])]
         for voices in lists:
@@ -439,6 +529,11 @@ class SoundPlayer:
                 winsound.PlaySound(path, winsound.SND_FILENAME)
             else:
                 winsound.Beep(1500, 150)        # wav が無ければビープ音
+        elif IS_MAC:
+            if path and os.path.exists(path):
+                subprocess.run(["afplay", path], check=False)
+            else:
+                subprocess.run(["afplay", "/System/Library/Sounds/Ping.aiff"], check=False)    # wav が無ければ
         else:
             try:
                 from playsound import playsound
@@ -450,6 +545,8 @@ class SoundPlayer:
 
 def list_voices() -> list[str]:
     """インストールされている声の名前（設定画面の選択肢用）。使えなければ空。"""
+    if IS_MAC:
+        return [n for n, _ in mac_voices()]
     try:
         import comtypes
         import comtypes.client

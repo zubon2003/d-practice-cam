@@ -1,4 +1,4 @@
-"""設定画面（Sキー）。「General」「QR & Announcements」「Pilot name readings」「Course」の4タブ。
+"""設定画面（Sキー）。「General」「QR & Announcements」「Pilot name readings」「Course」「Ranking camera」の5タブ。
 
 画面の文字は英語で書き、tr() で display.language（英語 / 日本語）にする（訳は app/i18n.py）。
 
@@ -219,7 +219,14 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
         general_fields.append((f"band{i}", tr("CH{n} band", n=i + 1), config.band_for(i)))
     general_fields += [
         ("theme", tr("Color theme (T key)"), (config.data.get("display") or {}).get("theme", "dark")),
+        ("ranking_in_main", tr("Show the ranking on the right of the main window (off = separate window)"),
+         (config.data.get("display") or {}).get("ranking_in_main", True)),
         ("device_names", tr("Receiver device names (comma separated)"), ", ".join(config.receiver.get("device_names", []))),
+        ("quad_enabled", tr("Use an HDMI 4-in-1 receiver (2x2 split, through an HDMI capture)"),
+         (config.data.get("quad") or {}).get("enabled", False)),
+        ("quad_device_names", tr("HDMI capture device names (comma separated)"),
+         ", ".join((config.data.get("quad") or {}).get("device_names", []))),
+        ("quad_fps", tr("HDMI capture frame rate"), str(int((config.data.get("quad") or {}).get("fps", 30)))),
         ("marker_type", tr("Marker type"), ar.get("marker_type", "fgm")),
         ("min_size_pct", tr("Minimum ArUco marker size (%)"), ar.get("min_size_pct", 5)),
         ("min_markers", tr("Markers required at once (ArUco)"), ar.get("min_markers", 1)),
@@ -241,14 +248,15 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
     for r, (key, label, value) in enumerate(general_fields):
         ttk.Label(g, text=label).grid(row=r, column=0, sticky="w", pady=2)
         v = tk.StringVar(value=str(value))
-        if key == "laprf_enabled":
+        if key in ("laprf_enabled", "quad_enabled", "ranking_in_main"):
             v = tk.BooleanVar(value=bool(value))
             ttk.Checkbutton(g, variable=v).grid(row=r, column=1, sticky="w", pady=2)
-        elif key in ("marker_type", "theme", "language"):
+        elif key in ("marker_type", "theme", "language", "quad_fps"):
             # 言語の名前は、その言語で書く（どちらの言語の画面からでも選べるように）
             choices = {"marker_type": (("FpvGateMarker (FGM)", "fgm"), ("ArUco", "aruco")),
                        "theme": ((tr("Dark"), "dark"), (tr("Light (for sunlight)"), "light")),
-                       "language": (("English", "en"), ("日本語", "ja"))}[key]
+                       "language": (("English", "en"), ("日本語", "ja")),
+                       "quad_fps": (("30 fps", "30"), ("60 fps", "60"))}[key]
             mf = ttk.Frame(g)
             mf.grid(row=r, column=1, sticky="w", pady=2)
             for text, val in choices:
@@ -472,6 +480,112 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
     ttk.Label(t, text=tr("Saving writes to config.yaml and today's !trackSetting (Firebase)")
               if has_fb else tr("Saving writes to config.yaml"), foreground="#666").grid(row=len(TRACK_FIELDS), column=0, columnspan=2, sticky="w", pady=(8, 0))
 
+    # ---------- ランキングのカメラ ----------
+    # ランキングのウィンドウの上に出す2台目のカメラ。比較明合成で機体の光の軌跡を残せる（app/rank_camera.py）
+    rc = config.data.get("rank_camera") or {}
+    c = ttk.Frame(nb, padding=10)
+    nb.add(c, text=tr("Ranking camera"))
+    cvars = {"enabled": tk.BooleanVar(value=bool(rc.get("enabled", False))),
+             "lighten": tk.BooleanVar(value=bool(rc.get("lighten", True))),
+             "trail_sec": tk.StringVar(value=str(rc.get("trail_sec", 3.0))),
+             "source": tk.StringVar(value="file" if rc.get("source") == "file" else "camera"),
+             "video_file": tk.StringVar(value=str(rc.get("video_file", "")))}
+    cam = {"devices": [], "name": str(rc.get("device_name", "")), "path": str(rc.get("device_path", ""))}
+    ttk.Label(c, text=tr("Show a camera in the ranking window")).grid(row=0, column=0, sticky="w", pady=2)
+    ttk.Checkbutton(c, variable=cvars["enabled"]).grid(row=0, column=1, sticky="w", pady=2)
+    ttk.Label(c, text=tr("Source")).grid(row=1, column=0, sticky="w", pady=2)
+    srcf = ttk.Frame(c)
+    srcf.grid(row=1, column=1, sticky="w", pady=2)
+    ttk.Radiobutton(srcf, text=tr("Camera (UVC device)"), value="camera", variable=cvars["source"]).pack(side="left")
+    ttk.Radiobutton(srcf, text=tr("Video file (mp4 etc.)"), value="file", variable=cvars["source"]).pack(
+        side="left", padx=(16, 0))
+    ttk.Label(c, text=tr("Camera (UVC device)")).grid(row=2, column=0, sticky="nw", pady=2)
+    lf = ttk.Frame(c)
+    lf.grid(row=2, column=1, sticky="we", pady=2)
+    cam_list = tk.Listbox(lf, height=7, width=60, exportselection=False, activestyle="none")
+    cam_list.pack(side="left", fill="both", expand=True)
+    sb = ttk.Scrollbar(lf, orient="vertical", command=cam_list.yview)
+    sb.pack(side="left", fill="y")
+    cam_list.configure(yscrollcommand=sb.set)
+    cam_sel = ttk.Label(c, foreground="#666")
+    cam_sel.grid(row=3, column=1, sticky="w")
+
+    def show_selected():
+        cam_sel.configure(text=tr("Selected: {name}", name=cam["name"]) if cam["name"] else tr("Not selected"))
+
+    def refresh_cameras():
+        """つないでいる映像デバイスを並べる。受信器・HDMI キャプチャに使うものには印を付ける。"""
+        try:
+            from .receivers import find_receivers, list_devices
+            devices = list_devices()
+            used = find_receivers(config.receiver.get("device_names", []), int(config.receiver.get("max_count", 4)),
+                                  devices, verbose=False)
+            if (config.data.get("quad") or {}).get("enabled"):
+                used = find_receivers((config.data.get("quad") or {}).get("device_names", []), 1, devices,
+                                      verbose=False)
+        except Exception:       # 列挙できない環境（テストなど）
+            devices, used = [], []
+        cam["devices"] = devices
+        cam_list.delete(0, "end")
+        for d in devices:
+            mark = ""
+            if any((u.index, u.path) == (d.index, d.path) for u in used):
+                mark = "   " + tr("(used as a receiver now)")
+            cam_list.insert("end", f"{d.index}: {d.name}{mark}")
+            if (cam["path"] and d.path == cam["path"]) or (not cam["path"] and cam["name"] and d.name == cam["name"]):
+                cam_list.selection_set("end")
+                cam_list.see("end")
+        if not devices:
+            cam_list.insert("end", tr("No video device found"))
+        show_selected()
+
+    def on_pick(_event=None):
+        sel = cam_list.curselection()
+        if sel and sel[0] < len(cam["devices"]):
+            d = cam["devices"][sel[0]]
+            cam["name"], cam["path"] = d.name, d.path
+            show_selected()
+
+    cam_list.bind("<<ListboxSelect>>", on_pick)
+    ttk.Button(c, text=tr("Search again"), command=refresh_cameras).grid(row=4, column=1, sticky="w", pady=(2, 6))
+
+    def browse_video():
+        import os
+        from tkinter import filedialog
+        cur = cvars["video_file"].get().strip()
+        path = filedialog.askopenfilename(
+            parent=root_win, title=tr("Video file (mp4 etc.)"),
+            initialdir=os.path.dirname(cur) if cur else None,
+            filetypes=[(tr("Video files"), "*.mp4 *.mov *.avi *.mkv *.m4v *.wmv"), (tr("All files"), "*.*")])
+        if path:
+            cvars["video_file"].set(os.path.normpath(path))
+            cvars["source"].set("file")
+
+    ttk.Label(c, text=tr("Video file (mp4 etc.)")).grid(row=5, column=0, sticky="w", pady=2)
+    vf = ttk.Frame(c)
+    vf.grid(row=5, column=1, sticky="we", pady=2)
+    ttk.Entry(vf, textvariable=cvars["video_file"], width=52).pack(side="left", fill="x", expand=True)
+    ttk.Button(vf, text=tr("Browse..."), command=browse_video).pack(side="left", padx=(4, 0))
+    ttk.Label(c, text=tr("Lighten composite (keep the light trails of the drones)")).grid(
+        row=6, column=0, sticky="w", pady=(8, 2))
+    ttk.Checkbutton(c, variable=cvars["lighten"]).grid(row=6, column=1, sticky="w", pady=(8, 2))
+    ttk.Label(c, text=tr("Seconds until a trail fades (0 = until the C key)")).grid(row=7, column=0, sticky="w", pady=2)
+    ttk.Entry(c, textvariable=cvars["trail_sec"], width=16).grid(row=7, column=1, sticky="w", pady=2)
+    ttk.Label(c, text=tr("* The camera you pick is not used as a receiver (it is told apart by its USB port)."),
+              foreground="#666").grid(row=8, column=0, columnspan=2, sticky="w", pady=(8, 0))
+    ttk.Label(c, text=tr("* A video file plays over and over from the start."),
+              foreground="#666").grid(row=9, column=0, columnspan=2, sticky="w")
+    refresh_cameras()
+
+    def rank_camera_values():
+        return {"enabled": bool(cvars["enabled"].get()),
+                "device_name": cam["name"],
+                "device_path": cam["path"],
+                "lighten": bool(cvars["lighten"].get()),
+                "trail_sec": _num(cvars["trail_sec"].get(), float),
+                "source": cvars["source"].get(),
+                "video_file": cvars["video_file"].get().strip()}
+
     # ---------- 保存 / キャンセル ----------
     def on_save():
         try:
@@ -483,6 +597,9 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
                 "root": root,
                 "bands": [gvars[f"band{i}"].get().strip() or f"CH{i + 1}" for i in range(n_channels)],
                 "device_names": [s.strip() for s in gvars["device_names"].get().split(",") if s.strip()],
+                "quad_enabled": bool(gvars["quad_enabled"].get()),
+                "quad_device_names": [s.strip() for s in gvars["quad_device_names"].get().split(",") if s.strip()],
+                "quad_fps": 60 if gvars["quad_fps"].get() == "60" else 30,
                 "marker_type": gvars["marker_type"].get().strip().lower(),
                 "min_size_pct": _num(gvars["min_size_pct"].get(), float),
                 "min_markers": int(_num(gvars["min_markers"].get(), int)),
@@ -497,9 +614,24 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
                 "laprf_enabled": bool(gvars["laprf_enabled"].get()),
                 "theme": "light" if gvars["theme"].get() == "light" else "dark",
                 "language": "ja" if gvars["language"].get() == "ja" else "en",
+                "rank_camera": rank_camera_values(),
+                "ranking_in_main": bool(gvars["ranking_in_main"].get()),
             }
+            import os
+            rcv = general["rank_camera"]
+            if rcv["enabled"] and rcv["source"] == "file":
+                if not rcv["video_file"]:
+                    raise ValueError(tr("Choose the video file for the ranking window"))
+                if not os.path.isfile(rcv["video_file"]):
+                    raise ValueError(tr("Video file not found: {path}", path=rcv["video_file"]))
+            elif rcv["enabled"] and not rcv["device_name"]:
+                raise ValueError(tr("Choose the camera for the ranking window"))
+            if general["rank_camera"]["trail_sec"] < 0:
+                raise ValueError(tr("Seconds until a trail fades must be 0 or more"))
             if not general["device_names"]:
                 raise ValueError(tr("Enter at least one receiver device name"))
+            if general["quad_enabled"] and not general["quad_device_names"]:
+                raise ValueError(tr("Enter at least one HDMI capture device name"))
             if general["marker_type"] not in ("aruco", "fgm"):
                 raise ValueError(tr("Marker type must be aruco or fgm"))
             if general["fgm_line_step"] < 1 or general["fgm_min_lines"] < 1:
@@ -560,6 +692,10 @@ def apply_general(config, general: dict) -> dict:
     if lp.get("enabled") != general["laprf_enabled"]:
         lp["enabled"] = general["laprf_enabled"]
         changed["laprf"] = True
+    if "ranking_in_main" in general and \
+            bool((config.data.get("display") or {}).get("ranking_in_main", True)) != general["ranking_in_main"]:
+        config.data.setdefault("display", {})["ranking_in_main"] = general["ranking_in_main"]
+        changed["layout"] = True    # ランキングの出し方。ウィンドウの大きさを合わせる
     if "theme" in general:          # 配色は描くときに読むので、開き直しなどは要らない
         config.data.setdefault("display", {})["theme"] = general["theme"]
     if "language" in general:       # Tk の画面の言語。次に開いた画面から
@@ -582,6 +718,19 @@ def apply_general(config, general: dict) -> dict:
         config.data["channels"] = [{"band": b} for b in bands]
         rx["device_names"] = general["device_names"]
         changed["receivers"] = True
+    quad = config.data.setdefault("quad", {})
+    for key, new in (("enabled", general.get("quad_enabled")), ("device_names", general.get("quad_device_names")),
+                     ("fps", general.get("quad_fps"))):
+        if new is not None and quad.get(key) != new:     # HDMI 4 in 1 受信器。変わったら受信器を探し直す
+            quad[key] = new
+            changed["receivers"] = True
+    cam = config.data.setdefault("rank_camera", {})
+    for key, new in (general.get("rank_camera") or {}).items():
+        if cam.get(key) != new:         # ランキングのカメラ。開き直す。使うデバイスが変われば受信器も探し直す
+            cam[key] = new
+            changed["rank_camera"] = True
+            if key in ("enabled", "device_name", "device_path", "source"):
+                changed["rank_camera_device"] = True
     for k in ("marker_type", "min_size_pct", "min_markers", "fgm_line_step", "fgm_min_lines",
               "fgm_min_size_pct", "fgm_tol", "appear_ms", "flicker_ms"):
         if ar.get(k) != general[k]:

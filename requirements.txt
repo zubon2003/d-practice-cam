@@ -1,8 +1,11 @@
-﻿opencv-contrib-python>=4.8
+﻿# OpenCV 5 では DirectShow でデバイス番号から開けない（受信器・HDMI キャプチャが映らない）ので 4 系にする
+opencv-contrib-python>=4.8,<5
 numpy
 PyYAML
 firebase-admin
 cv2-enumerate-cameras
+# Mac で映像デバイスを名前付きで列挙する（cv2-enumerate-cameras の macOS 版が使う）
+pyobjc-framework-AVFoundation; sys_platform == "darwin"
 # 日本語のパイロット名をメイン画面とランキングに描く（Windows のフォントを使う）
 Pillow
 comtypes; sys_platform == "win32"

@@ -11,7 +11,10 @@ from fgm import FGM_MIN_SIZE_PCT, FGM_TOL, FgmDetector   # FpvGateMarker（別�
 MAX_LAP = 999.0  # lap2firebase と同じく 999 秒以上は 999。最初の通過（起点）も 999
 
 
-ARUCO_IDS = (0, 1, 2, 3)   # 使う ArUco の ID（固定。TinyViewPlus のマーカーと同じ。設定はしない）
+# ゲート（ラップを数える）に使う ArUco の ID（固定。0〜3 は TinyViewPlus のマーカーと同じ。設定はしない）。
+# 5〜49 はパイロットを見分けるマーカー（app/pilot_markers.py。ゲートとしては数えない）
+GATE_IDS = (0, 1, 2, 3, 4)
+ARUCO_IDS = GATE_IDS
 
 
 @dataclass

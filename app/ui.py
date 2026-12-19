@@ -47,6 +47,7 @@ class Theme:
     good: tuple         # RUNNING、Firebase OK、セッションのベストラップ
     warn: tuple         # STANDBY、描画の間引き
     bad: tuple          # Firebase のエラー
+    mark2: tuple        # 2周連続の記録（一覧の縦線、ランキングの表の名前）
     mark3: tuple        # 3周連続の記録（一覧の縦線、ランキングの表の名前）
     mark90: tuple       # 90秒の周回数の記録（一覧の周回数とトータル、ランキングの表の名前）
 
@@ -54,12 +55,12 @@ class Theme:
 THEMES = {
     "dark": Theme("dark", bg=(20, 20, 20), panel=(25, 25, 25), tile=(30, 30, 30), stripe=(40, 40, 40),
                   line=(70, 70, 70), text=WHITE, sub=GRAY, accent=YELLOW, good=GREEN, warn=YELLOW, bad=RED,
-                  mark3=CYAN, mark90=(255, 130, 255)),
+                  mark2=(0, 150, 255), mark3=CYAN, mark90=(255, 130, 255)),
     # 日光の下では、白い地に黒い文字がいちばん読みやすい。色の付いた文字は濃くする（明るい黄色は白い地で見えない）
     "light": Theme("light", bg=(255, 255, 255), panel=(215, 215, 215), tile=(245, 245, 245),
                    stripe=(228, 228, 228), line=(110, 110, 110), text=BLACK, sub=(70, 70, 70),
                    accent=(150, 50, 0), good=(0, 130, 0), warn=(0, 100, 200), bad=(0, 0, 200),
-                   mark3=(170, 120, 0), mark90=(170, 0, 170)),
+                   mark2=(0, 90, 190), mark3=(170, 120, 0), mark90=(170, 0, 170)),
 }
 DEFAULT_THEME = "dark"
 _theme = THEMES[DEFAULT_THEME]
@@ -76,18 +77,21 @@ def theme() -> Theme:
     return _theme
 
 
-# 日本語を描くフォント（Windows に入っているもの。上から探す）。(ふつう, 太字)。アプリには入れない
+# 日本語を描くフォント（Windows・Mac に入っているもの。上から探す）。(ふつう, 太字)。アプリには入れない
 _FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
-JA_FONTS = (("meiryo.ttc", "meiryob.ttc"), ("YuGothM.ttc", "YuGothB.ttc"), ("BIZ-UDGothicR.ttc", "BIZ-UDGothicB.ttc"),
-            ("msgothic.ttc", "msgothic.ttc"))
+_MAC_FONT_DIR = "/System/Library/Fonts"
+JA_FONTS = tuple((os.path.join(_FONT_DIR, r), os.path.join(_FONT_DIR, b)) for r, b in (
+    ("meiryo.ttc", "meiryob.ttc"), ("YuGothM.ttc", "YuGothB.ttc"), ("BIZ-UDGothicR.ttc", "BIZ-UDGothicB.ttc"),
+    ("msgothic.ttc", "msgothic.ttc"))) + tuple((os.path.join(_MAC_FONT_DIR, r), os.path.join(_MAC_FONT_DIR, b)) for r, b in (
+        ("ヒラギノ角ゴシック W3.ttc", "ヒラギノ角ゴシック W6.ttc"),          # Mac
+        ("Hiragino Sans GB.ttc", "Hiragino Sans GB.ttc")))
 JA_SIZE = 1.0           # 日本語フォントの英大文字の高さを、putText の英大文字の高さの何倍にするか
 
 
 @functools.lru_cache(maxsize=1)
 def _ja_font_paths():
     """使える日本語フォント (ふつう, 太字) のパス。無ければ None（そのときは ? で描く）。"""
-    for regular, bold in JA_FONTS:
-        r, b = os.path.join(_FONT_DIR, regular), os.path.join(_FONT_DIR, bold)
+    for r, b in JA_FONTS:
         if os.path.isfile(r):
             return r, (b if os.path.isfile(b) else r)
     return None
@@ -290,8 +294,9 @@ def lap_list_lines(entries, best_walls=None, marks=None) -> list:
     """entries は新しい順の (pilot, lap, lap_count, total, wall[, void])。lap >= 999 は起点（セッションの始まり）。
     void はミス計測として無効にしたラップ（灰色にして線で消す）。
 
-    (名前, ラップ, 周回数とトータル, ラップの色, 無効か, 3周連続の記録の周か, 90秒の記録の通過か) のリストを返す。
-    marks は ranking.compute の印（3周連続の記録の3周と、90秒の周回数の記録になった通過の wall）。起点は ("----HH:MM:SS----"（通過の時刻）, "", "", 控えめな色)。
+    (名前, ラップ, 周回数とトータル, ラップの色, 無効か, 3周連続の記録の周か, 90秒の記録の通過か, 2周連続の記録の周か)
+    のリストを返す（2周連続は後から足したので最後）。
+    marks は ranking.compute の印（2周連続・3周連続の記録の周と、90秒の周回数の記録になった通過の wall）。起点は ("----HH:MM:SS----"（通過の時刻）, "", "", 控えめな色)。
     ランキングの BEST LAP に載っているラップ（best_walls: パイロット名 → そのラップの通過時刻）を緑にする。
     同じタイムが2回あっても、通過時刻で見分けるので緑は1つ。色はいまの配色のもの。
     """
@@ -299,17 +304,18 @@ def lap_list_lines(entries, best_walls=None, marks=None) -> list:
     best_walls = best_walls or {}
     in3 = (marks or {}).get("consecutive", ())
     in90 = (marks or {}).get("endurance", ())
+    in2 = (marks or {}).get("consecutive2", ())
     lines = []
     for pilot, lap, count, total, wall, *rest in entries:
         void = bool(rest and rest[0])
         if lap >= 999:
-            lines.append((start_label(wall), "", "", t.sub, False, False, False))
+            lines.append((start_label(wall), "", "", t.sub, False, False, False, False))
         elif void:
-            lines.append((pilot, f"{lap:.2f}", session_str(count, total), t.sub, True, False, False))
+            lines.append((pilot, f"{lap:.2f}", session_str(count, total), t.sub, True, False, False, False))
         else:
             is_best = wall is not None and best_walls.get(pilot) == wall
             lines.append((pilot, f"{lap:.2f}", session_str(count, total),
-                          t.good if is_best else t.text, False, wall in in3, wall in in90))
+                          t.good if is_best else t.text, False, wall in in3, wall in in90, wall in in2))
     return lines
 
 
@@ -319,7 +325,8 @@ def draw_lap_list(canvas, rect, entries, best_walls=None, scroll=0, total=None, 
     entries は scroll 行目からのもの（main がスクロールの位置から切り出して渡す）。total は全部の行数。
     selected はクリックで選んだラップの通過時刻（その行に枠を付ける。Delete キーで無効にする）。
     ランキングの記録のラップが分かるようにする（色はランキングの表の名前と同じ）: BEST LAP はラップを緑、
-    3周連続の記録の3周はラップの右に縦線（mark3）、90秒の周回数の記録になった通過は周回数とトータルを mark90 の色。
+    3周連続の記録の3周はラップの右に縦線（mark3）、2周連続の記録の2周はその右にもう1本（mark2）、
+    90秒の周回数の記録になった通過は周回数とトータルを mark90 の色。
     入りきらなければ右端にスクロールバーを出す。
     """
     x, y, w, h = rect
@@ -332,7 +339,7 @@ def draw_lap_list(canvas, rect, entries, best_walls=None, scroll=0, total=None, 
     x_lap = x1 - sess_w - 14                # ラップの右端（周回数とトータルの列の左）
     n_rows = max(0, (h - 8) // LIST_ROW_H)
     entries = entries[:n_rows]
-    for i, (name, lap_s, sess, color, void, c3, e90) in enumerate(lap_list_lines(entries, best_walls, marks)):
+    for i, (name, lap_s, sess, color, void, c3, e90, c2) in enumerate(lap_list_lines(entries, best_walls, marks)):
         row_y = y + 6 + i * LIST_ROW_H
         base = row_y + LIST_ROW_H - 8
         if selected is not None and entries[i][4] == selected:     # 選んだラップ
@@ -349,6 +356,8 @@ def draw_lap_list(canvas, rect, entries, best_walls=None, scroll=0, total=None, 
         _text(canvas, sess, (x1 - sw, base), LIST_SCALE, t.mark90 if e90 else t.sub, 2, outline=False)
         if c3:                      # 3周連続の記録の周: ラップの右に縦線（3行つながる）
             cv2.rectangle(canvas, (x_lap + 5, row_y), (x_lap + 8, row_y + LIST_ROW_H - 1), t.mark3, -1)
+        if c2:                      # 2周連続の記録の周: その右にもう1本（2行つながる）
+            cv2.rectangle(canvas, (x_lap + 10, row_y), (x_lap + 13, row_y + LIST_ROW_H - 1), t.mark2, -1)
         if void:                    # 無効にしたラップは線で消す
             my = base - LIST_ROW_H // 2 + 6
             cv2.line(canvas, (x0, my), (x1, my), t.sub, 2)

@@ -31,6 +31,33 @@ DEFAULT_CONFIG = {
         "max_count": 4,
         "auto_scan_sec": 3,    # 待機中に受信器の抜き差しを確認する間隔（秒）。0 で無効
     },
+    # HDMI の 4 in 1 受信器（4 ch を 2×2 に並べた映像を HDMI キャプチャで取り込む）。enabled なら USB 受信器の代わりに使う
+    "quad": {
+        "enabled": False,
+        # HDMI キャプチャのデバイス名（部分一致、複数可）。最初に見つかった1台を使う
+        "device_names": ["USB Video", "USB3.0 Video", "HDMI", "Capture"],
+        # 取り込みの解像度（4 分割の1つが 960×540 になる）。720p だと1画面が 640×360 で、OSD の QR が読めない
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,             # 30 か 60（設定画面・--fps で切り替え）。60 が出ないキャプチャは出せる fps になる
+        "fourcc": "MJPG",      # HDMI キャプチャは MJPG でないと 720p 以上で fps が出ないことが多い。空なら指定しない
+        # ch1〜ch4 の切り出し位置（映像の幅・高さに対する割合 [x, y, w, h]）。既定は左上・右上・左下・右下の等分
+        "tiles": [[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 0.5, 0.5], [0.0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+    },
+    # ランキングのウィンドウに出す2台目のカメラ（コース全体を映す UVC カメラ）。設定画面の「ランキングのカメラ」タブ
+    "rank_camera": {
+        "enabled": False,
+        "device_name": "",     # デバイス名（部分一致）。device_path が見つからないときに使う
+        "device_path": "",     # デバイスパス（つないでいる USB ポート）。設定画面で選ぶと入る
+        "source": "camera",    # camera（UVC デバイス）/ file（動画ファイルを繰り返し流す）
+        "video_file": "",      # source が file のときの動画ファイル（mp4 など）
+        "lighten": True,       # 比較明合成（機体の光の軌跡を残す）
+        "trail_sec": 3.0,      # 残像が消えるまでの秒数。0 なら消えない（C キーで消す）
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "fourcc": "MJPG",      # 空なら指定しない
+    },
     # 受信器ごとのバンド（キー: 受信器のデバイスパス = つないでいるUSBポート）。画面から変更すると保存される
     "receiver_bands": {},
     # 上に無い受信器は、ch番号順にこのバンドを使う
@@ -47,6 +74,7 @@ DEFAULT_CONFIG = {
         "low_fps": 10,         # どれかの ch の取り込み FPS が fps_threshold を下回ったら、この fps に間引く
         "fps_threshold": 28,
         "theme": "dark",       # 配色。dark（濃い地）/ light（白い地、日光の下で見やすい）。T キーで切り替え
+        "ranking_in_main": True,   # ランキングをメイン画面の右の列に出す（1920×1080 向け）。false なら別ウィンドウ
         "language": "en",      # 設定画面など Tk の画面の言語。en / ja（メイン画面とログは英語のまま）
     },
     "aruco": {
@@ -271,6 +299,14 @@ class Config:
     @property
     def receiver(self) -> dict:
         return self.data["receiver"]
+
+    @property
+    def quad(self) -> dict:
+        return self.data["quad"]
+
+    @property
+    def rank_camera(self) -> dict:
+        return self.data["rank_camera"]
 
     @property
     def channels(self) -> list:

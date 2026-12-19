@@ -11,6 +11,7 @@ from typing import Callable
 import cv2
 
 from .laptimer import Detection, LapTimer, MarkerDetector
+from .pilot_markers import PilotMarkerReader
 from .qr import QRReader
 from .video_monitor import VideoMonitor
 
@@ -44,10 +45,10 @@ class ChannelWorker:
                  qr_cfg: dict | None = None,
                  on_pilot: Callable[[int, str, str], None] | None = None,
                  on_clear: Callable[[int, str, str], None] | None = None,
-                 appear_ms: float = 0, no_video_cfg: dict | None = None):
+                 appear_ms: float = 0, no_video_cfg: dict | None = None, pilot_registry=None):
         self.ch = ch
         self.band = band
-        self.source = source            # デバイス番号、または動画ファイルのパス（テスト用）
+        self.source = source            # デバイス番号、動画ファイルのパス（テスト用）、または 4 分割の1つ（app.quad.TileSource）
         self.backend = backend
         self.capture_cfg = capture_cfg
         self.detector = detector
@@ -78,6 +79,8 @@ class ChannelWorker:
         # 計測の起点をリセットし（次の通過がスタート）、パイロット名もバンド名に戻す
         qr_cfg = qr_cfg or {}
         self.qr = QRReader() if qr_cfg.get("enabled", True) else None
+        # ArUco のマーカー2つ（ID 5〜49、pilot.yaml）でもパイロットを見分ける。待機中だけ（_standby）
+        self.pilot_markers = PilotMarkerReader(pilot_registry) if pilot_registry is not None else None
         self.qr_interval = max(0.02, float(qr_cfg.get("interval_ms", 500)) / 1000.0)
         self.pilot_timeout = float(qr_cfg.get("pilot_timeout_sec", 60) or 0)
         self.pilot = None
@@ -89,7 +92,7 @@ class ChannelWorker:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"ch{ch + 1}", daemon=True)
         self._qr_thread = threading.Thread(target=self._qr_run, name=f"ch{ch + 1}-qr", daemon=True) \
-            if self.qr else None
+            if self.qr or self.pilot_markers else None
 
     # ---- 外部から呼ぶ ----
     def start(self):
@@ -131,6 +134,8 @@ class ChannelWorker:
 
     # ---- スレッド本体 ----
     def _open(self):
+        if hasattr(self.source, "open"):        # HDMI 4 in 1 受信器の 4 分割の1つ（app.quad.TileSource）
+            return self.source.open()
         if isinstance(self.source, str):
             cap = cv2.VideoCapture(self.source)
         else:
@@ -258,33 +263,46 @@ class ChannelWorker:
         if name and self.on_clear:
             self.on_clear(self.ch, self.band, name)
 
+    def _standby(self) -> bool:
+        """lock を取った状態で呼ぶ。待機中か（計測していない、またはこの ch がまだスタートしていない）。
+        パイロットのマーカーは待機中だけ読む（飛んでいる間に見えても名前を変えない）。"""
+        return not self.measuring or self.timer.last_pass is None
+
     def _qr_run(self):
-        """QR を探すスレッド。最新のフレームだけを読むので、遅れても取り込み・ArUco は待たない。"""
+        """QR とパイロットのマーカーを探すスレッド。最新のフレームだけを読むので、遅れても取り込み・ゲートの検出は待たない。"""
         seen = -1
         while not self._stop.wait(self.qr_interval):
             with self.lock:
                 self._check_idle(time.monotonic(), False)
                 frame, seq = self.frame, self._seq
+                standby = self._standby()
             self._notify_clear()
             if frame is None or seq == seen or (self.video and self.video.kind):     # 砂嵐の間は読まない
                 continue
             seen = seq
-            name, pts = self.qr.read(frame)
-            if not name:
-                continue
-            t = time.monotonic()
-            with self.lock:
-                changed = name != self.pilot
-                # QR がしばらく見えていなかった = 機体を起動し直した。同じ名前でも、60秒以内でも新しいエントリー
-                reappeared = t - self.qr_t >= QR_NEW_SEC
-                if changed or reappeared:
-                    log.info("ch%d %s: read pilot name %s from QR. The next pass will be the start",
-                             self.ch + 1, self.band, name)
-                    self.timer.reset()
-                self.pilot, self.active_t = name, t
-                self.qr_pts, self.qr_t = pts, t
-            if (changed or reappeared) and self.on_pilot:   # 表示されている QR を読み直しただけなら知らせない
-                self.on_pilot(self.ch, self.band, name)
+            name, pts = self.qr.read(frame) if self.qr else ("", None)
+            how = "QR"
+            if not name and standby and self.pilot_markers:
+                name, no, pts = self.pilot_markers.read(frame)
+                how = f"markers (No.{no})"
+            if name:
+                self._set_pilot(name, pts, how)
+
+    def _set_pilot(self, name: str, pts, how: str):
+        """QR かパイロットのマーカーで読んだ名前をこの ch のパイロットにする。"""
+        t = time.monotonic()
+        with self.lock:
+            changed = name != self.pilot
+            # しばらく見えていなかった = 機体を起動し直した。同じ名前でも、60秒以内でも新しいエントリー
+            reappeared = t - self.qr_t >= QR_NEW_SEC
+            if changed or reappeared:
+                log.info("ch%d %s: read pilot name %s from %s. The next pass will be the start",
+                         self.ch + 1, self.band, name, how)
+                self.timer.reset()
+            self.pilot, self.active_t = name, t
+            self.qr_pts, self.qr_t = pts, t
+        if (changed or reappeared) and self.on_pilot:   # 見えている QR・マーカーを読み直しただけなら知らせない
+            self.on_pilot(self.ch, self.band, name)
 
     def _emit(self, t_pass: float, t_now: float):
         min_lap = float(self.min_lap_fn())

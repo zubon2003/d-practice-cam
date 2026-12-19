@@ -8,6 +8,36 @@ receiver:
   - USB Video
   max_count: 4
   auto_scan_sec: 3
+# HDMI の 4 in 1 受信器（4 ch を 2×2 に並べた映像を HDMI キャプチャで取り込む）。enabled: true なら USB 受信器の代わりに使う
+quad:
+  enabled: false
+  device_names:                   # HDMI キャプチャのデバイス名（部分一致）。最初に見つかった1台を使う
+  - USB Video
+  - USB3.0 Video
+  - HDMI
+  - Capture
+  width: 1920                     # 取り込みの解像度（4 分割の1つが 960×540 になる。720p だと OSD の QR が読めない）
+  height: 1080
+  fps: 30                         # 30 か 60（設定画面の「HDMI キャプチャの fps」・起動オプション --fps 60）
+  fourcc: MJPG                    # HDMI キャプチャは MJPG でないと 720p 以上で fps が出ないことが多い。空なら指定しない
+  tiles:                          # ch1〜ch4 の切り出し位置（映像の幅・高さに対する割合 [x, y, w, h]）。左上・右上・左下・右下
+  - [0.0, 0.0, 0.5, 0.5]
+  - [0.5, 0.0, 0.5, 0.5]
+  - [0.0, 0.5, 0.5, 0.5]
+  - [0.5, 0.5, 0.5, 0.5]
+# ランキングのウィンドウに出す2台目のカメラ（コース全体を映す UVC カメラ）。設定画面の「ランキングのカメラ」タブで選ぶ
+rank_camera:
+  enabled: false
+  device_name: ''                 # デバイス名（部分一致）。device_path が見つからないときに使う
+  device_path: ''                 # デバイスパス（つないでいる USB ポート）。設定画面で選ぶと入る
+  source: camera                  # camera（UVC デバイス）/ file（動画ファイルを繰り返し流す）
+  video_file: ''                  # source が file のときの動画ファイル（mp4 など）
+  lighten: true                   # 比較明合成（機体の光の軌跡を残す）
+  trail_sec: 3.0                  # 残像が消えるまでの秒数。0 なら消えない（C キーで消す）
+  width: 1280
+  height: 720
+  fps: 30
+  fourcc: MJPG
 receiver_bands: {}
 channels:
 - band: F1
@@ -21,6 +51,7 @@ capture:
 display:
   theme: dark                     # 配色。dark（濃い地）/ light（白い地、日光の下で見やすい）。T キー・設定画面でも切り替えられる
   language: en                    # 設定画面など Tk の画面の言語。en / ja（メイン画面とログは英語のまま）
+  ranking_in_main: true           # ランキングをメイン画面の右の列に出す（1920×1080 向け）。false なら別ウィンドウ
 aruco:
   marker_type: fgm                # fgm（FpvGateMarker、既定）/ aruco（ArUco、TinyViewPlus と共通）
   dictionary: DICT_4X4_50

@@ -16,7 +16,8 @@ sound/voice/（日本語音声の wav）は自分の PC 用にだけ入れる（
 Firebase の鍵（serviceAccount.json）はどちらでもコピーしない。
 
 --public では、さらに
-  - config.yaml・firebase.yaml（データベースURL、受信器の USB パスなど）を入れない
+  - config.yaml・firebase.yaml（データベースURL、受信器の USB パスなど）と pilot.yaml（MADSYSTEM のデータから作った
+    パイロットの登録。データ利用条件により再配布しない）を入れない（あれば止める）
   - THIRD_PARTY_LICENSES/ に同梱したソフトウェアのライセンス文をまとめる
   - 使わない古い FFmpeg の dll（別の OpenCV のもの）を外す
   - exe を2回作る。Firebase なし（firebase-admin を入れず、app/_build_version.py に FIREBASE = False。
@@ -58,7 +59,10 @@ PUBLIC_STAGE = os.path.join(ROOT, "build", "public_stage")
 PUBLIC_STAGE_FB = os.path.join(ROOT, "build", "public_stage_firebase")     # 公開用の Firebase あり
 STAGE = os.path.join(ROOT, "build", "stage")        # 自分の PC 用も同じく build/ の下で作る
 LAPS_DIR = "laps"      # exe が全ラップ（laps.jsonl）を書くフォルダ（app.laplog.LAPS_DIR）
-KEEP = (LAPS_DIR, os.path.join("sound", "pilot"))   # 自分の PC 用の dist で exe が書いたもの。作り直しても消さない
+# 自分の PC 用の dist で exe が書いたもの。作り直しても消さない（config.yaml・firebase.yaml は設定画面で保存した設定。
+# dist に無いときだけ、プロジェクトの直下のものをコピーする）
+KEEP = (LAPS_DIR, os.path.join("sound", "pilot"), "config.yaml", "firebase.yaml", "pilot.yaml",
+        f"{NAME}.log")
 # 日本語版の zip の sound/pilot/ に入れるパイロットの名前.wav（VOICEVOX で作ったもの。ほかの名前は入れない）
 PUBLIC_PILOTS = ("CHO!", "GORI", "KUMACHAN")
 # 公開用の sound/ に入れる効果音（tools/make_sounds.py で作ったもの）。これ以外は sound/ に入れない
@@ -178,6 +182,40 @@ def remove_unused_ffmpeg(internal: str) -> None:
         if not os.path.basename(dll).startswith(keep):
             os.remove(dll)
             print("使わない dll を外しました:", os.path.basename(dll))
+
+
+def dll_version(path: str) -> tuple:
+    """dll のファイルのバージョン（読めなければ (0,)）。"""
+    import ctypes
+    ver = ctypes.windll.version
+    size = ver.GetFileVersionInfoSizeW(path, None)
+    if not size:
+        return (0,)
+    buf = ctypes.create_string_buffer(size)
+    if not ver.GetFileVersionInfoW(path, 0, size, buf):
+        return (0,)
+    p, n = ctypes.c_void_p(), ctypes.c_uint()
+    if not ver.VerQueryValueW(buf, "\\", ctypes.byref(p), ctypes.byref(n)) or not p.value:
+        return (0,)
+    ms, ls = ctypes.cast(p, ctypes.POINTER(ctypes.c_uint32))[2:4]
+    return (ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF)
+
+
+def update_msvcp140(internal: str) -> None:
+    """_internal/MSVCP140.dll を手元で一番新しいものにする。
+    PyInstaller が古い MSVCP140.dll（14.27 など）を入れることがあり、そのままだと同梱の VOICEVOX CORE の
+    ONNX Runtime が「ONNX Runtimeのロードまたは初期化ができませんでした」で読み込めない（14.3x 以降が要る）。"""
+    dest = os.path.join(internal, "MSVCP140.dll")
+    if not os.path.isfile(dest):
+        return
+    cands = [os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "msvcp140.dll")]
+    cands += glob.glob(os.path.join(internal, "*.libs", "msvcp140*.dll"))
+    best = max((c for c in cands if os.path.isfile(c)), key=dll_version, default=None)
+    old = dll_version(dest)
+    if best and dll_version(best) > old:
+        shutil.copy2(best, dest)
+        print("MSVCP140.dll を新しくしました: %s -> %s" % (".".join(map(str, old)),
+                                                       ".".join(map(str, dll_version(dest)))))
 
 
 VOICEVOX_DIR = os.path.join(ROOT, "voicevox")     # 同梱の VOICEVOX CORE の部品（tools/get_voicevox.py）
@@ -333,10 +371,10 @@ def build(dist: str, public: bool, firebase: bool = True) -> str:
     else:
         shutil.copytree(os.path.join(ROOT, "sound"), os.path.join(out, "sound"), dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("sample_*"))
-    names = ["README.md", "README_jp.md", "LICENSE"]
+    names = ["README.md", "README_jp.md", "LICENSE", "pilot.example.yaml"]
     # PC ごとの設定（URL・USB のパスなど）は公開用には入れない。Firebase の説明とひな形は Firebase ありだけ
     if not public:
-        names += ["config.yaml", "firebase.yaml"]
+        names += ["config.yaml", "firebase.yaml", "pilot.yaml"]
     if firebase:
         names += ["firebase.example.yaml"]
     for name in names:
@@ -352,6 +390,7 @@ def build(dist: str, public: bool, firebase: bool = True) -> str:
     with open(os.path.join(out, "debug.bat"), "w", encoding="cp932", newline="") as f:
         f.write(DEBUG_BAT)
 
+    update_msvcp140(os.path.join(out, "_internal"))     # 同梱の VOICEVOX CORE が動くように
     if public:
         write_licenses(os.path.join(out, "THIRD_PARTY_LICENSES"), firebase)
         remove_unused_ffmpeg(os.path.join(out, "_internal"))
@@ -362,7 +401,7 @@ def build(dist: str, public: bool, firebase: bool = True) -> str:
         for fn in files:
             low = fn.lower()
             if low.startswith("serviceaccount") or "firebase-adminsdk" in low or \
-                    (public and low in ("config.yaml", "firebase.yaml") and top == out) or low.endswith(".log") or \
+                    (public and low in ("config.yaml", "firebase.yaml") and top == out) or (public and low == "pilot.yaml") or low.endswith(".log") or \
                     (public and os.path.relpath(top, out) == "sound" and fn not in PUBLIC_SOUNDS):
                 sys.exit(f"配ってはいけないファイルが出力先にあります。削除してください: {os.path.join(top, fn)}")
     return out

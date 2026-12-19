@@ -33,10 +33,38 @@ Put the whole folder anywhere you like. Keep `_internal\` and `sound\` in the sa
 
 1. **Connect the receivers**: Connect up to 4 USB video receivers. Several receivers on one USB hub may not show video, so use one USB port per receiver if you can.
 2. **Put up the markers**: The app uses **FpvGateMarker (FGM)** by default. For the marker images and how to make and mount them (left and right posts, or a ring for a round gate), see [FpvGateMarker](https://github.com/chibaron/fpv-gate-marker). Ready-to-print images (left and right posts, and a ring for a 600 mm round gate) are in its [print/](https://github.com/chibaron/fpv-gate-marker/tree/main/print) folder.
-   - **ArUco markers (the same as TinyViewPlus) also work.** Select ArUco under `Marker type` in the settings (S key). Gates already marked for TinyViewPlus work as they are.
+   - **ArUco markers (the same as TinyViewPlus) also work.** Select ArUco under `Marker type` in the settings (S key). Gates already marked for TinyViewPlus work as they are. Only IDs 0 to 4 of `DICT_4X4_50` count as gates (IDs 5 to 49 are for [pilot markers](#pilot-markers-two-aruco-markers)).
 3. Start `d-practice-cam.exe`.
 
 If your receiver's device name does not contain `USB2.0 PC CAMERA` or `USB Video`, enter it under `Receiver device names` in the settings (S key).
+
+### Using an HDMI 4-in-1 receiver
+
+You can also use a receiver that outputs 4 channels on HDMI as a 2x2 split screen. Bring its HDMI into the PC with a USB HDMI capture.
+The app splits the one video into top-left = CH1, top-right = CH2, bottom-left = CH3 and bottom-right = CH4, and times each one like a separate receiver.
+
+1. Connect the receiver's HDMI output to the HDMI capture, and the capture to a USB port of the PC
+2. In the settings (S key), General tab, turn on `Use an HDMI 4-in-1 receiver` and save
+3. If the capture is not found, enter its device name (listed in the log of debug.bat) under `HDMI capture device names`
+
+- Set each channel's band on the receiver. The bands in the app (keys 1 to 4) are for the display and the announcements (remembered for each position of the split)
+- By default the capture is read at 1920x1080, 30 fps, MJPG (each quarter is 960x540). At 1280x720 a quarter is only 640x360 and the QR code in the drone's OSD is too small to read. Choose 60 fps with `HDMI capture frame rate` in the settings (or start with `--fps 60`; a capture that cannot do 60 fps runs at its maximum). To change the resolution, edit `width` / `height` under `quad` in `config.yaml`
+- If the receiver draws a frame or text at the edges and the split is off, set where each channel is cut out with `tiles` under `quad` in `config.yaml` (`[x, y, w, h]` as fractions of the video width and height)
+- Unlike 4 USB receivers there is only one video, so each channel's fps is the capture's fps
+
+## On a Mac
+
+The Mac version (`d-practice-cam_mac_YYYYMMDD.zip`) is built on GitHub Actions (`.github/workflows/mac.yml`, `tools/build_mac.py`).
+
+1. Unzip it and put `d-practice-cam.app` in Applications or anywhere you like.
+2. The first time, right-click it and choose **Open** (it is not notarized by Apple). Allow camera access when asked.
+3. Settings, the log, laps and `pilot.yaml` go in the `d-practice-cam` folder in Documents (the app itself is never
+   changed). The first launch copies the sounds and READMEs there.
+
+- Announcements and pilot names use the Mac speech synthesizer (the `say` command). The bundled VOICEVOX CORE and
+  the Japanese voice wavs are not included.
+- Receivers are found by device name as on Windows. Names on a Mac can differ, so check the receiver device names in
+  the settings.
 
 ## How to use
 
@@ -67,7 +95,7 @@ If there are lap records from before, the app **asks whether to delete them** be
 | 6 | Laps, newest first: pilot name, lap time, and `[lap count] total time` since the start |
 | 7 | A green lap is that pilot's best lap (the one shown as BEST LAP in the ranking window) |
 | 8 | `----HH:MM:SS----` is the time of a start, so it separates sessions |
-| 9 | The 3 laps with a light blue line are that pilot's best 3 consecutive laps (the FASTEST 3 CONSECUTIVE LAPS record in the ranking window) |
+| 9 | The 3 laps with a light blue line are that pilot's best 3 consecutive laps (the FASTEST 3 CONSECUTIVE LAPS record in the ranking window). The 2 laps with an orange line to the right of it are the best 2 consecutive laps (the FASTEST 2 CONSECUTIVE LAPS record) |
 | 10 | A pink `[lap count] total time` is that pilot's most-laps-in-90-seconds record (the same numbers as MOST LAPS IN 90s in the ranking window) |
 
 - The first pass on each channel is the start. Every pass after that times a lap. A pass at or below `minLap` (the minimum lap time) plays an error sound and is not counted (no sound if it is 3 seconds or less after the last counted pass, such as the same gate seen twice).
@@ -80,15 +108,31 @@ If there are lap records from before, the app **asks whether to delete them** be
 
 ![Ranking window](docs/images/ranking.png)
 
-A separate window shows three tables, from top to bottom. Press K to open or close it. A channel with no pilot name is listed under its band (`F4` in the example above). The color of each table name (green, light blue, pink) is the color used to mark that record's laps in the lap list on the main screen.
+The right column of the main window shows four tables, from top to bottom (the window opens at 1920×1080 and the column is a quarter of its width). Press K to show or hide it. Turn off **Show the ranking on the right of the main window** on the General tab of the settings to show it in a separate window as before. A channel with no pilot name is listed under its band (`F4` in the example above). The color of each table name (green, orange, light blue, pink) is the color used to mark that record's laps in the lap list on the main screen.
 
 | Table | What it shows |
 | --- | --- |
 | BEST LAP | Each pilot's best lap (fastest first) |
+| FASTEST 2 CONSECUTIVE LAPS | The best 2 consecutive laps (fastest total first), counted the same way as 3 consecutive laps below |
 | FASTEST 3 CONSECUTIVE LAPS | The best 3 consecutive laps (fastest total first). The 3 laps must be in the same session, from a start until the channel is reset or timing stops; laps from different sessions do not count together |
 | MOST LAPS IN 90s | Most laps in 90 seconds, shown as laps/time: `5/1:39.26` is 5 laps in 1 minute 39.26 seconds. Most laps first, and for equal laps, shortest time first. It counts laps and time up to the first pass after 90 seconds from the start (a lap in progress at 90 seconds counts if it is finished) |
 
 The ranking is worked out from all laps in the lap records (`laps/laps.jsonl`). If you keep the records when the app starts, it continues from before.
+
+#### Ranking camera (lighten composite)
+
+A second camera (a UVC camera that sees the whole course) can be shown at the top of the ranking window. Set it up on the **Ranking camera** tab of the settings.
+
+| Setting | What it does |
+| --- | --- |
+| Show a camera in the ranking window | The camera (16:9) goes at the top of the ranking column, with the four tables below it (in a separate window the tables are 2 by 2, 960×960 by default) |
+| Source | **Camera (UVC device)** or **Video file (mp4 etc.)** |
+| Video file (mp4 etc.) | Pick it with **Browse...**. It plays over and over from the start (the lighten composite works on it too) |
+| Camera (UVC device) | Click it in the list of connected video devices (devices used as receivers are marked; press **Search again** after plugging one in). The camera you pick is not used as a receiver (even a camera of the same model as the receivers is told apart by its USB port) |
+| Lighten composite | Keeps the brighter of each pixel, so the lights of the drones leave trails (for night or LED practice) |
+| Seconds until a trail fades | How long a full-white trail takes to fade (3 by default). With 0 the trails stay until you press **C** |
+
+The lower left of the video shows the state (`LIGHTEN 3s`, or `LIVE` when the lighten composite is off). If the camera is not found, `Camera not found` is shown instead of the video.
 
 ### 4. Remove a wrong lap
 
@@ -99,7 +143,7 @@ If a lap was timed wrongly (a false pass or a missed pass), you can leave it out
 1. Click that row in the lap list to select it (an orange frame)
 2. Press Delete (or Backspace)
 
-The lap stays in the list, grayed out and crossed through, and is left out of the ranking (the next best record moves up). For 3 consecutive laps, the run stops at the removed lap, so 3 laps across it do not count. For most laps in 90 seconds, removing a lap before 90 seconds is reached drops the record of that flight. Press Delete again to bring it back. This works while timing too. The lap count and total of the other rows are not changed. A false pass (a pass detected when the drone did not go through the gate) splits one lap into two, so **remove both of them** (if you remove only one, the short lap left over can become the best lap). If short false laps happen often, raise `minLap`.
+The lap stays in the list, grayed out and crossed through, and is left out of the ranking (the next best record moves up). For 2 and 3 consecutive laps, the run stops at the removed lap, so laps across it do not count. For most laps in 90 seconds, removing a lap before 90 seconds is reached drops the record of that flight. Press Delete again to bring it back. This works while timing too. The lap count and total of the other rows are not changed. A false pass (a pass detected when the drone did not go through the gate) splits one lap into two, so **remove both of them** (if you remove only one, the short lap left over can become the best lap). If short false laps happen often, raise `minLap`.
 
 ### Keys
 
@@ -108,7 +152,8 @@ The lap stays in the list, grayed out and crossed through, and is left out of th
 | Space | Start / stop timing (a sound plays at the start) |
 | 1-4 / click a video | Change that channel's band (E1, F4, etc.; standby only) |
 | S | Settings (standby only) |
-| K | Open / close the ranking window |
+| K | Show / hide the ranking (right column of the main window, or a separate window) |
+| C | Clear the light trails of the ranking camera (lighten composite) |
 | Click a lap, then Delete | Mark that lap as wrong / bring it back (works while timing too) |
 | T | Switch the colors: dark (the default) / light (easy to read in sunlight) |
 | F | Full screen (Esc to exit) |
@@ -123,6 +168,26 @@ The app reads the QR code that appears in the video when a drone starts up and u
 
 - When a QR code is read, the app announces the entry, and the next pass is the start. If you restart the drone, it enters again right away, even with the same name.
 - A channel with no QR code read, or one that was cleared because no one passed, uses the band name (F1, etc.).
+
+### Pilot markers (two ArUco markers)
+
+Instead of a QR code, a pair of ArUco markers (`DICT_4X4_50`, IDs 5 to 49) can identify a pilot.
+
+1. Put `pilot.yaml` next to the exe (the folder of `config.yaml`) with a number, a name and two markers for each pilot (template: `pilot.example.yaml`). Changes are used without restarting.
+
+   ```yaml
+   pilots:
+     - no: 198
+       name: zubon2003
+       markers: [9, 32]
+   ```
+
+2. While waiting (not measuring, or the channel has not started yet), show both markers to the drone's camera together. The channel takes that pilot name (announced like a QR code; the next pass is the start).
+
+- While flying (measuring and started), the markers do not change the name.
+- Use a different pair for each pilot (the order does not matter; the same ID twice is fine). IDs 0 to 4 are for gates.
+- MADSYSTEM assigns the markers by MSID in this order: No.1 = 5/5, No.2 = 5/6 … No.45 = 5/49, No.46 = 6/6 … No.89 = 6/49, No.90 = 7/7 … (pairs with the smaller ID first, in order).
+- Works with FGM or ArUco gates, and even with QR reading turned off as long as `pilot.yaml` has entries.
 
 ## Sounds and announcements
 
@@ -187,6 +252,9 @@ The settings dialog can be shown in English or Japanese (`Language of this windo
 | `CH1 band` to `CH4 band` | | Band of each channel (you can also change it with keys 1-4 or by clicking the video) |
 | `Color theme (T key)` | Dark | Color theme. Light uses a white background that is easier to read in sunlight |
 | `Receiver device names` | | Names of video devices to use as receivers (comma separated; part of the name is enough) |
+| `Use an HDMI 4-in-1 receiver` | Off | Read a 2x2 split video through an HDMI capture and split it into 4 channels ([Using an HDMI 4-in-1 receiver](#using-an-hdmi-4-in-1-receiver)) |
+| `HDMI capture device names` | USB Video, USB3.0 Video, HDMI, Capture | Names of the HDMI capture that reads the 4-in-1 receiver (comma separated; part of the name is enough). The first one found is used |
+| `HDMI capture frame rate` | 30 fps | Frame rate for reading the 4-in-1 receiver (30 / 60). 60 gives finer pass times but nearly doubles the PC load |
 | `Marker type` | FGM | Marker type (FGM / ArUco) |
 | `Minimum ArUco marker size (%)` | 5 | Minimum ArUco marker size relative to the video height. Smaller markers are ignored (avoids reacting to distant gates) |
 | `Markers required at once` | 1 | Number of ArUco markers that must be visible at once (ArUco only) |
@@ -261,6 +329,8 @@ How to run from source and build the exe. The specification is in [docs/spec.md]
 ```
 pip install -r requirements.txt
 python main.py                      # Run from source (--video a.mp4 lets you try it without receivers)
+python main.py --quad --video q.mp4 # Try a 2x2 split video in place of an HDMI 4-in-1 receiver
+python main.py --quad --fps 60      # Read the HDMI capture at 60 fps (overrides the settings; also works with the exe)
 python tests/test_app.py            # Check operation with synthetic video
 python tools/make_voice.py          # Make the Japanese voice (sound\voice\) with VOICEVOX (start VOICEVOX first)
 python tools/get_voicevox.py        # Get the VOICEVOX CORE parts for the Japanese version into voicevox\ (you agree to the terms)

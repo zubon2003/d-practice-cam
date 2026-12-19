@@ -132,7 +132,7 @@ class LapLog:
             return [laps[i].row() for i in range(end - 1, max(0, end - n) - 1, -1)]
 
     def ranking(self, endurance_sec: float = rk.ENDURANCE_SEC):
-        """(ベストラップの順位, 3周連続の順位, 耐久の順位, ベストラップの通過時刻, 印)。ranking.compute を参照。"""
+        """(ベストラップの順位, 3周連続の順位, 耐久の順位, ベストラップの通過時刻, 印, 2周連続の順位)。ranking.compute を参照。"""
         with self.lock:
             if not self._rank or self._rank[:2] != (self.ver, endurance_sec):
                 self._rank = (self.ver, endurance_sec, rk.compute(self.laps, endurance_sec))

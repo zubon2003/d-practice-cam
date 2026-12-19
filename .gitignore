@@ -25,5 +25,8 @@ app/_build_version.py
 # PC ごとの設定（Git の管理外。ひな形は config.example.yaml / firebase.example.yaml）
 config.yaml
 firebase.yaml
+# パイロットの登録（MADSYSTEM のデータから作る。データ利用条件により再配布しないので Git にも公開用の exe にも入れない。
+# ひな形は pilot.example.yaml）
+pilot.yaml
 # Claude Code 用のメモ（ローカルのパスなどを含むので Git に入れない。fpv-gate-marker と同じ）
 CLAUDE.md

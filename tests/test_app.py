@@ -171,12 +171,129 @@ def test_make_detector():
     det = make_detector({"marker_type": "fgm", "fgm_line_step": 2, "fgm_min_lines": 4, "fgm_min_size_pct": 6,
                          "min_size_pct": 9})          # FGM の最小サイズは ArUco の min_size_pct とは別
     assert isinstance(det, FgmDetector) and (det.line_step, det.min_lines, det.min_size_pct) == (2, 4, 6)
-    assert make_detector({"marker_type": "aruco", "ids": [5]}).ids == {0, 1, 2, 3}   # ArUco の ID は 0〜3 に固定
+    assert make_detector({"marker_type": "aruco", "ids": [5]}).ids == {0, 1, 2, 3, 4}   # ゲートの ID は 0〜4 に固定
+    gate = make_detector({"marker_type": "aruco"})
+    assert gate.detect(frame_with_markers((4,))).visible                 # ID 4 はゲート
+    assert not gate.detect(frame_with_markers((9, 32))).visible          # 5〜49 はパイロット用。ゲートとして数えない
     assert det.tol == FGM_TOL and make_detector({"marker_type": "fgm", "fgm_tol": 0.4}).tol == 0.4   # 縞のずれの許容（無ければ FGM の既定）
     assert det.detect(frame_with_fgm()).visible
     assert det.detect(frame_with_fgm(right=False)).visible          # 片方が残っている間は見えたのまま
     assert not make_detector({"marker_type": "fgm"}).detect(frame_with_fgm(right=False)).visible
     assert not det.detect(frame_with_markers()).visible               # ArUco は FGM として読まない
+
+
+def test_pilot_markers():
+    """ArUco のマーカー2つ（ID 5〜49）でパイロットを見分ける。pilot.yaml に登録し、待機中に2つ見えたらその名前にする。"""
+    from app.capture import ChannelWorker
+    from app.pilot_markers import PilotMarkerReader, PilotRegistry, parse_pilots
+    reg = parse_pilots({"pilots": [{"no": 198, "name": "zubon2003", "markers": [9, 32]},
+                                   {"no": 7, "name": "TARO", "markers": [32, 9]},        # 同じ組: 先の方を使う
+                                   {"no": 8, "name": "GATE", "markers": [3, 10]},        # ゲートの ID は使えない
+                                   {"no": 9, "name": "ONE", "markers": [11]},            # 2つ要る
+                                   {"no": 10, "name": "", "markers": [12, 13]},          # 名前が要る
+                                   {"no": 11, "name": "HANAKO", "markers": [5, 49]},
+                                   {"no": 1, "name": "R2", "markers": [5, 5]}]})            # 同じ ID を2つ
+    assert reg == {(9, 32): (198, "zubon2003"), (5, 49): (11, "HANAKO"), (5, 5): (1, "R2")}
+    assert parse_pilots(None) == {} and parse_pilots({"pilots": "x"}) == {}
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "pilot.yaml")
+        registry = PilotRegistry(path)
+        reader = PilotMarkerReader(registry)
+        frame = frame_with_markers((9, 32))
+        assert reader.read(frame) == ("", "", None)            # pilot.yaml が無い
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("pilots:\n  - no: 198\n    name: zubon2003\n    markers: [9, 32]\n")
+        name, no, box = reader.read(frame)
+        assert (name, no) == ("zubon2003", "198") and box.shape == (4, 2)
+        assert registry.lookup([9, 32, 0, 1]) == (198, "zubon2003", (9, 32))   # ゲートのマーカーが一緒に見えてもよい
+        assert reader.read(frame_with_markers((9,)))[0] == ""         # 1つだけでは決めない
+        assert reader.read(frame_with_markers((9, 33)))[0] == ""      # 登録していない組
+        # 同じ ID を2つ: 2つ見えたときだけ。1つなら決めない
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("  - no: 1\n    name: R2\n    markers: [5, 5]\n")
+        os.utime(path, (time.time() + 2, time.time() + 2))
+        assert reader.read(frame_with_markers((5, 5)))[:2] == ("R2", "1")
+        assert reader.read(frame_with_markers((5,)))[0] == ""
+        assert registry.lookup([5, 5, 9]) == (1, "R2", (5, 5))
+        # 書き換えたら読み直す
+        time.sleep(0.05)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("pilots:\n  - no: 198\n    name: ZUBON\n    markers: [9, 32]\n")
+        os.utime(path, (time.time() + 5, time.time() + 5))
+        assert reader.read(frame)[0] == "ZUBON"
+
+        # ChannelWorker: 待機中（計測していない / まだスタートしていない）だけ名前を変える
+        pilots = []
+        w = ChannelWorker(0, "F4", "x.mp4", None, {}, MarkerDetector(), 100, lambda e: None, lambda: 1,
+                          qr_cfg={"enabled": False}, on_pilot=lambda ch, band, name: pilots.append(name),
+                          pilot_registry=registry)
+        assert w._qr_thread is not None and w.qr is None              # QR を切ってもマーカーは読む
+        w.frame, w._seq = frame, 1
+        w._stop.set()                                                 # 1回だけ回す
+        def once():
+            w._stop.clear()
+            t = threading.Thread(target=w._qr_run)
+            t.start()
+            time.sleep(w.qr_interval * 1.5)
+            w._stop.set()
+            t.join()
+            w._seq += 1
+        w.qr_interval = 0.05
+        once()
+        assert w.pilot == "ZUBON" and pilots == ["ZUBON"]
+        # 計測中でスタートした後（飛行中）は、マーカーが見えても変えない
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("pilots:\n  - no: 5\n    name: OTHER\n    markers: [9, 32]\n")
+        os.utime(path, (time.time() + 10, time.time() + 10))
+        w.measuring = True
+        w.timer.on_pass(time.monotonic(), 1)
+        assert w.timer.last_pass is not None
+        once()
+        assert w.pilot == "ZUBON"
+        # まだスタートしていなければ（計測中でも）変える
+        w.timer.reset()
+        once()
+        assert w.pilot == "OTHER" and pilots[-1] == "OTHER"
+
+
+def test_mac_support():
+    """Mac 向け: say の声の一覧の読み方、.app から書類フォルダへのコピー、ヒラギノのフォント。"""
+    from unittest import mock
+    from app import sound as snd
+    from app import ui
+    out = ("Albert              en_US    # Hello! My name is Albert.\n"
+           "Eddy (English (US)) en_US    # Hello! My name is Eddy.\n"
+           "Kyoko               ja_JP    # こんにちは、私の名前はKyokoです。\n"
+           "Grandma (日本語（日本）) ja_JP    # こんにちは\n")
+    with mock.patch.object(snd.subprocess, "run", return_value=mock.Mock(stdout=out)):
+        voices = snd.mac_voices()
+        assert voices == [("Albert", "en_US"), ("Eddy (English (US))", "en_US"), ("Kyoko", "ja_JP"),
+                          ("Grandma (日本語（日本）)", "ja_JP")]
+        v = snd.MacSayVoice()
+        v.select("", "ja")
+        assert v.voice == "Kyoko" and v._args() == ["say", "-v", "Kyoko"]
+        v.select("eddy", "ja")
+        assert v.voice == "Eddy (English (US))"
+        v.select("", "en")
+        assert v.voice == "Albert"
+    assert v.WaitUntilDone(10)                         # 何も読んでいなければすぐ終わる
+    # .app の中のもの（効果音・README など）を書類フォルダへ。ユーザーが変えたファイルは上書きしない
+    import main as main_mod
+    with tempfile.TemporaryDirectory() as d:
+        src, dest = os.path.join(d, "src"), os.path.join(d, "dest")
+        os.makedirs(os.path.join(src, "sound"))
+        for rel, text in (("sound/lap.wav", "new"), ("README.md", "readme"), ("pilot.example.yaml", "pilots: []")):
+            with open(os.path.join(src, rel), "w") as f:
+                f.write(text)
+        os.makedirs(os.path.join(dest, "sound"))
+        with open(os.path.join(dest, "sound", "lap.wav"), "w") as f:
+            f.write("mine")
+        main_mod.seed_data_dir(src, dest)
+        assert open(os.path.join(dest, "sound", "lap.wav")).read() == "mine"
+        assert open(os.path.join(dest, "README.md")).read() == "readme"
+        assert os.path.isfile(os.path.join(dest, "pilot.example.yaml"))
+        assert main_mod.data_dir() == main_mod.BASE_DIR     # exe・ソースからは今までどおり隣
+    assert any(r.endswith("ヒラギノ角ゴシック W3.ttc") for r, _ in ui.JA_FONTS)
 
 
 def test_laptimer_appear():
@@ -252,6 +369,16 @@ def test_qr_reader():
     assert r.read(frame_with_markers()) == ("", None)     # ArUco は QR として読まない
     assert clean_name("  Pilot\n01 ") == "Pilot01"
     assert len(clean_name("x" * 100)) == 32
+    # HDMI 4 in 1 の 1 画面（1080p で取り込むと 960×540）に、縦に縮んでぼけて映った QR（1 マス 5 画素ほど）は、
+    # 2 倍に拡大して白黒にして読む
+    q = cv2.resize(cv2.QRCodeEncoder.create().encode("zubon2003"), (126, 94), interpolation=cv2.INTER_NEAREST)
+    small = np.full((540, 960), 90, np.uint8)
+    small[40:154, 150:296] = 255
+    small[50:144, 160:286] = q
+    small = cv2.cvtColor(cv2.GaussianBlur(small, (0, 0), 1.2), cv2.COLOR_GRAY2BGR)
+    assert cv2.QRCodeDetector().detectAndDecode(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))[0] == ""
+    name, pts = r.read(small)
+    assert name == "zubon2003" and 150 <= pts[:, 0].min() and pts[:, 0].max() <= 296     # 四隅は元の座標
 
 
 def test_speech_text():
@@ -1103,7 +1230,7 @@ def test_laprf_settings():
 
 
 def test_ranking():
-    """当日の全ラップをファイルに残し、ランキング（ベストラップ、3周連続、90秒の周回数）はそこから計算する。"""
+    """当日の全ラップをファイルに残し、ランキング（ベストラップ、2周連続、3周連続、90秒の周回数）はそこから計算する。"""
     from app import laplog
     from app import ranking as rk
     from app import ui
@@ -1134,26 +1261,33 @@ def test_ranking():
         assert best == [("HANA", 9.5), ("JIRO", 12.0), ("TARO", 15.0)], best
         assert consecutive == [("JIRO", 36.0), ("HANA", 37.5), ("TARO", 45.0)], consecutive   # 続けて飛んだ3周の最短
         assert end == [("HANA", 7, 93.5), ("TARO", 6, 90.0)], end
+        assert r.ranking(90)[5] == [("HANA", 23.5), ("JIRO", 24.0), ("TARO", 30.0)]   # 続けて飛んだ2周の最短
         # 一覧に付ける印: 3周連続の記録の3周と、90秒の記録になった通過（パイロットごと）
         marks = r.ranking(90)[4]
         hana = r.laps["usb1"]
         assert {l.wall for l in hana[5:8]} <= marks["consecutive"] and hana[4].wall not in marks["consecutive"]
         assert len(marks["consecutive"]) == 9                     # 3人 × 3周
+        assert {l.wall for l in hana[6:8]} == marks["consecutive2"] & {l.wall for l in hana}   # HANA の 14.0 + 9.5
+        assert len(marks["consecutive2"]) == 6                    # 3人 × 2周
         assert marks["endurance"] == {hana[7].wall, r.laps["usb0"][6].wall}   # HANA の7周目、TARO の1回目の6周目
         lines = ui.lap_list_lines([l.row() for l in reversed(hana)], r.ranking(90)[3], marks)
         assert [x[5] for x in lines] == [True, True, True, False, False, False, False, False]
         assert [x[6] for x in lines] == [True] + [False] * 7
+        assert [x[7] for x in lines] == [True, True] + [False] * 6
         assert rank(100)[2] == [("TARO", 7, 105.0)]                      # 耐久の秒数を変えると計算し直す
 
         # 3周連続: セッション（起点）を跨いだ3周は数えない。3周ごとの区切りではなく、どの続けて飛んだ3周でもよい
         fly("usb0", "KEN", [5.0, 5.0])
         fly("usb0", "KEN", [5.0])
         assert "KEN" not in dict(rank()[1])
+        assert dict(r.ranking(90)[5])["KEN"] == 10.0              # 2周は1回目のセッションの中で飛んでいる
         fly("usb1", "MIO", [20.0, 10.0, 10.0, 10.0, 20.0])
         assert dict(rank()[1])["MIO"] == 30.0
+        assert dict(r.ranking(90)[5])["MIO"] == 20.0
         for i in range(3):                  # 起点を見ていない受信器の耐久と3周連続は数えない
             add("usb3", "SABU", 20.0, 5 + i, 100.0 + i)
         assert "SABU" not in dict(rank()[1]) and "SABU" not in [e[0] for e in rank()[2]]
+        assert "SABU" not in dict(r.ranking(90)[5])
         assert ("SABU", 20.0) in rank()[0]
         # ベストラップの更新（アナウンス用）: その日の最初のラップも更新。同じタイム・遅いタイムは更新しない
         assert add("usb2", "NEW", 999.0) is False                  # 起点
@@ -1178,6 +1312,7 @@ def test_ranking():
         jiro = r.laps["usb2"][2]                                   # 3周連続の途中を無効にすると、そこで途切れる
         r.toggle_void("usb2", jiro.wall)
         assert "JIRO" not in dict(rank()[1]) and dict(rank()[0])["JIRO"] == 12.0
+        assert "JIRO" not in dict(r.ranking(90)[5])               # 12.0 / 無効 / 12.0 なので2周も続かない
         assert r.newest("usb2", r.count("usb2") - 3, 1)[0][5] is True       # 一覧の行にも無効が付く
         assert r.toggle_void("usb2", r.laps["usb2"][0].wall) is None        # 起点は無効にできない
         assert r.toggle_void("usb2", 1.0) is None                           # 無いラップ
@@ -1190,9 +1325,10 @@ def test_ranking():
             f.write('{"wall": 12')
         assert laplog.LapLog(folder).ranking(90)[:3] == before
 
-        img = rk.render_ranking(*before)
+        img = rk.render_ranking(*before, consecutive2=r.ranking(90)[5])
         assert img.shape == (rk.WIN_H, rk.WIN_W, 3)
-        for y in (5, rk.WIN_H // 3 + 5, rk.WIN_H * 2 // 3 + 5):         # 3つの表を縦に並べる（各表の見出しの帯）
+        for k in range(4):                                              # 4つの表を縦に並べる（各表の見出しの帯）
+            y = rk.WIN_H * k // 4 + 5
             assert (img[y] == ui.theme().panel).all(axis=1).sum() > rk.WIN_W // 2
         assert rk.laps_time_str(10, 93.5) == "10/1:33.50" and rk.laps_time_str(6, 59.999) == "6/1:00.00"
         assert rk.render_ranking([], [], []).shape == (rk.WIN_H, rk.WIN_W, 3)
@@ -2053,6 +2189,272 @@ def test_local_sync():
         fb.update_track_setting({"minLap": 7})
         assert fb.min_lap() == 7.0 and fb.track_setting()["minLap"] == 7
 
+
+def test_quad_receiver():
+    """HDMI 4 in 1 受信器: 1本の映像を 2×2 に分け、右上（ch2）に映ったマーカーの通過だけを ch2 のラップにする。"""
+    from app.capture import ChannelWorker
+    from app.quad import DEFAULT_TILES, QuadSource, crop, tile_rects
+    default = [tuple(t) for t in DEFAULT_TILES]
+    assert tile_rects(None) == default and tile_rects({}) == default
+    assert tile_rects({"tiles": [[0, 0, 0.5, 0.5]]}) == default             # 4つ無い
+    assert tile_rects({"tiles": [[0, 0, 2, 1]] * 4}) == default             # はみ出す
+    assert tile_rects({"tiles": [["a", 0, 0.5, 0.5]] * 4}) == default
+    custom = [[0.01, 0.02, 0.48, 0.47], [0.51, 0.02, 0.48, 0.47], [0.01, 0.51, 0.48, 0.47], [0.51, 0.51, 0.48, 0.47]]
+    assert tile_rects({"tiles": custom}) == [tuple(t) for t in custom]
+    img = np.zeros((720, 1280, 3), np.uint8)
+    img[:360, 640:] = 200                                                   # 右上だけ明るい
+    parts = [crop(img, r) for r in default]
+    assert all(p.shape == (360, 640, 3) for p in parts)
+    assert parts[1].min() == 200 and max(int(p.max()) for k, p in enumerate(parts) if k != 1) == 0
+    parts[1][:] = 0
+    assert img[:360, 640:].min() == 200                                     # 切り出しはコピー
+
+    with tempfile.TemporaryDirectory() as d:
+        # 合成動画（1280x720）: 右上にだけ 1.0s, 4.0s, 5.0s(短すぎ→無視), 7.5s にゲート通過
+        fps = 30
+        video = os.path.join(d, "quad.avi")
+        vw = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"MJPG"), fps, (1280, 720))
+        visible_until = [0.7, 1.0, 3.7, 4.0, 4.7, 5.0, 7.2, 7.5]
+        spans = list(zip(visible_until[::2], visible_until[1::2]))
+        for i in range(int(8.5 * fps)):
+            ts = i / fps
+            frame = np.full((720, 1280, 3), 90, np.uint8)
+            if any(a <= ts < b for a, b in spans):
+                frame[:360, 640:] = frame_with_markers(w=640, h=360)
+            vw.write(frame)
+        vw.release()
+
+        laps = {n: [] for n in range(4)}
+        quad = QuadSource(video, None, {}, tile_rects(None))
+        quad.start()
+        workers = [ChannelWorker(n, f"B{n + 1}", quad.tile(n), None, {}, MarkerDetector(ids=[0, 1, 2, 3]), 100,
+                                 lambda ev: laps[ev.ch].append(ev.lap), lambda: 2) for n in range(4)]
+        for w in workers:
+            w.set_measuring(True)
+            w.start()
+        time.sleep(9.5)
+        assert 20 < max(w.fps for w in workers) < 40, [w.fps for w in workers]     # 各 ch に毎フレーム届く
+        for w in workers:
+            w.stop()
+        quad.stop()
+        print("quad laps:", laps)
+        assert laps[1][0] == 999 and len(laps[1]) == 3, laps
+        assert abs(laps[1][1] - 3.0) < 0.1 and abs(laps[1][2] - 3.5) < 0.1
+        assert laps[0] == laps[2] == laps[3] == [], laps
+
+        # main.App: --quad --video なら最初の動画を 4 つの ch に分け、バンドとタイムの一覧は位置ごとに覚える
+        import main as main_mod
+        cfg = Config(os.path.join(d, "config.yaml")).load()
+        assert cfg.quad["enabled"] is False and len(cfg.quad["tiles"]) == 4
+        app = main_mod.App(cfg, [video], quad=True)
+        try:
+            app.scan()
+            assert app.quad is not None and len(app.workers) == 4
+            assert [w.path for w in app.workers] == [f"quad.avi#quad{n}" for n in range(1, 5)]
+            assert app.workers[1].name == "quad.avi top-right"
+            assert len({app.rx_key(w) for w in app.workers}) == 4
+        finally:
+            app.stop_workers()
+        assert app.quad is None and not app.workers
+        # 設定画面: HDMI 4 in 1 受信器をオンにすると受信器を探し直す
+        from app import settings_dialog as sd
+        ch = sd.apply_general(cfg, {**_general_values(cfg), "quad_enabled": True,
+                                    "quad_device_names": ["HDMI"]})
+        assert ch["receivers"] and cfg.quad["enabled"] is True and cfg.quad["device_names"] == ["HDMI"]
+        assert not sd.apply_general(cfg, {**_general_values(cfg), "quad_enabled": True,
+                                          "quad_device_names": ["HDMI"]})["receivers"]
+        # HDMI キャプチャの fps は既定 30。60 に変えたら受信器を開き直す
+        assert cfg.quad["fps"] == 30
+        assert sd.apply_general(cfg, {**_general_values(cfg), "quad_fps": 60})["receivers"] and cfg.quad["fps"] == 60
+        assert not sd.apply_general(cfg, {**_general_values(cfg), "quad_fps": 60})["receivers"]
+        # --fps は設定より優先
+        assert main_mod.App(cfg, [video], quad=True, fps=30).force_fps == 30
+
+
+
+def test_rank_camera():
+    """ランキングのカメラ: 比較明合成（残像を秒数で消す・C キーで消す）、カメラの選び方、受信器の検索から外す、
+    ランキングのウィンドウの上の段、設定画面の反映。"""
+    from app import rank_camera as rc
+    from app import ranking as rk
+    from app import ui
+    from app.receivers import Receiver
+    # 比較明合成: 明るい方を残す。trail_sec 秒で真っ白が消える（1/60 秒ずつでも持ち越して減る）
+    lt = rc.Lighten(trail_sec=1.0)
+    f1 = np.zeros((4, 4, 3), np.uint8)
+    f1[0, 0] = 255
+    f2 = np.zeros((4, 4, 3), np.uint8)
+    f2[3, 3] = 255
+    out = lt.add(f1, 10.0)
+    assert out[0, 0, 0] == 255
+    out = lt.add(f2, 10.0 + 1 / 60)
+    assert out[3, 3, 0] == 255 and 250 <= out[0, 0, 0] < 255       # 前の光が残り、少し暗くなる
+    black = np.zeros_like(f1)
+    t = 10.0 + 1 / 60
+    for _ in range(30):                                              # 0.5 秒
+        t += 1 / 60
+        out = lt.add(black, t)
+    assert 120 <= out[3, 3, 0] <= 135, out[3, 3, 0]                  # 半分くらい
+    for _ in range(40):
+        t += 1 / 60
+        out = lt.add(black, t)
+    assert out.max() == 0                                            # 1 秒で消える
+    hold = rc.Lighten(trail_sec=0)                                   # 0 なら消えない
+    hold.add(f1, 1.0)
+    out = hold.add(black, 30.0)
+    assert out[0, 0, 0] == 255
+    hold.reset()
+    assert hold.add(black, 31.0).max() == 0                          # C キー
+
+    # カメラの選び方: デバイスパスが一致するものを優先、無ければ名前の部分一致
+    devs = [Receiver(0, 700, "USB Video", "usb#a"), Receiver(1, 700, "USB Video", "usb#b"),
+            Receiver(2, 700, "HD Webcam", "usb#c")]
+    assert rc.find_camera({"device_name": "USB Video", "device_path": "usb#b"}, devs).index == 1
+    assert rc.find_camera({"device_name": "webcam", "device_path": "usb#zz"}, devs).index == 2
+    assert rc.find_camera({"device_name": "", "device_path": ""}, devs) is None
+    assert rc.find_camera({"device_name": "nothing"}, devs) is None
+
+    with tempfile.TemporaryDirectory() as d:
+        cfg = Config(os.path.join(d, "config.yaml")).load()
+        import main as main_mod
+        app = main_mod.App(cfg)
+        orig = main_mod.list_devices
+        main_mod.list_devices = lambda *a, **k: list(devs)
+        try:
+            # 受信器と同じ型のカメラでも、ランキングのカメラに選んだもの（usb#b）は受信器にしない
+            assert [r.index for r in app.find_devices(verbose=False)] == [0, 1]
+            cfg.rank_camera.update(enabled=True, device_name="USB Video", device_path="usb#b")
+            assert [r.index for r in app.find_devices(verbose=False)] == [0]
+            cfg.rank_camera["enabled"] = False
+            assert [r.index for r in app.find_devices(verbose=False)] == [0, 1]
+        finally:
+            main_mod.list_devices = orig
+
+        # 動画ファイルで読む: 明るい点が動くと、比較明合成では前の位置も残る
+        video = os.path.join(d, "cam.avi")
+        vw = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"MJPG"), 30, (320, 180))
+        for i in range(30):
+            frame = np.zeros((180, 320, 3), np.uint8)
+            cv2.circle(frame, (10 + i * 10, 90), 5, (255, 255, 255), -1)
+            vw.write(frame)
+        vw.release()
+        cam = rc.RankCamera(video, None, {"lighten": True, "trail_sec": 0})
+        cam.start()
+        try:
+            deadline = time.monotonic() + 5
+            while cam.seq < 25 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            seq, img = cam.latest()
+            assert seq >= 25 and img.shape == (180, 320, 3)
+            assert (img[90, 10:250] > 150).sum() > 200                  # 動いた跡が全部残る
+            assert not cam.no_signal() and cam.label().startswith("LIGHTEN HOLD")
+        finally:
+            cam.stop()
+
+        # ランキングのウィンドウ: 上にカメラ（16:9）、下に表を 2×2
+        img = rk.render_ranking([("A", 10.0)], [("A", 30.0)], [], 90, rk.CAM_WIN_W, rk.CAM_WIN_H,
+                                consecutive2=[("A", 20.0)], camera=True)
+        assert img.shape == (rk.CAM_WIN_H, rk.CAM_WIN_W, 3)
+        x, y, w, h = rk.camera_rect(rk.CAM_WIN_W, rk.CAM_WIN_H)
+        assert (w, h) == (960, 540)
+        assert (img[h + 5] == ui.theme().panel).all(axis=1).sum() > rk.CAM_WIN_W * 3 // 4   # 下の段の見出しの帯
+        frame = np.full((720, 1280, 3), 200, np.uint8)
+        rk.draw_camera(img, (x, y, w, h), frame, "LIGHTEN 3s")
+        assert img[270, 480].tolist() == [200, 200, 200]
+        rk.draw_camera(img, (x, y, w, h), None, "", "Camera not found: X")          # 映像が無いとき
+        assert img[10, 10].tolist() == list(ui.theme().bg)
+
+        # 設定画面の反映: 変わればカメラを開き直し、使うデバイスが変われば受信器も探し直す
+        from app import settings_dialog as sd
+        new = {"enabled": True, "device_name": "HD Webcam", "device_path": "usb#c", "lighten": True,
+               "trail_sec": 3.0}
+        ch = sd.apply_general(cfg, {**_general_values(cfg), "rank_camera": new})
+        assert ch.get("rank_camera") and ch.get("rank_camera_device") and cfg.rank_camera["device_path"] == "usb#c"
+        ch = sd.apply_general(cfg, {**_general_values(cfg), "rank_camera": {**new, "trail_sec": 5.0}})
+        assert ch.get("rank_camera") and not ch.get("rank_camera_device")
+        assert not sd.apply_general(cfg, {**_general_values(cfg), "rank_camera": {**new, "trail_sec": 5.0}}).get(
+            "rank_camera")
+
+
+def test_rank_camera_video_file():
+    """設定で「動画ファイル」を選ぶと、カメラの代わりに mp4 などを繰り返し流す（受信器の検索からは何も外さない）。"""
+    from app import settings_dialog as sd
+    with tempfile.TemporaryDirectory() as d:
+        cfg = Config(os.path.join(d, "config.yaml")).load()
+        assert cfg.rank_camera["source"] == "camera" and cfg.rank_camera["video_file"] == ""
+        import main as main_mod
+        app = main_mod.App(cfg)
+        video = os.path.join(d, "course.avi")
+        vw = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"MJPG"), 30, (320, 180))
+        for _ in range(10):
+            vw.write(np.full((180, 320, 3), 120, np.uint8))
+        vw.release()
+        new = {"enabled": True, "device_name": "", "device_path": "", "lighten": True, "trail_sec": 3.0,
+               "source": "file", "video_file": video}
+        ch = sd.apply_general(cfg, {**_general_values(cfg), "rank_camera": new})
+        assert ch.get("rank_camera") and ch.get("rank_camera_device")
+        assert app.rank_video_path() == video and app.rank_camera_device([]) is None
+        app.start_rank_camera()
+        try:
+            deadline = time.monotonic() + 5
+            while (not app.rank_camera or app.rank_camera.seq < 3) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert app.rank_camera and app.rank_camera.seq >= 3 and app.rank_camera.name == "course.avi"
+        finally:
+            app.stop_rank_camera()
+        # ファイルが無ければ開かずに知らせる
+        cfg.rank_camera["video_file"] = os.path.join(d, "none.mp4")
+        app.start_rank_camera()
+        assert app.rank_camera is None and "not found" in app.rank_camera_msg
+        # カメラに戻すと動画は使わない
+        sd.apply_general(cfg, {**_general_values(cfg), "rank_camera": {**new, "source": "camera"}})
+        assert app.rank_video_path() == ""
+
+
+def test_ranking_in_main_window():
+    """ランキングをメイン画面の右の列に出す（1920×1080 なら 480 幅）。カメラがあれば列の上に 16:9、その下に表を縦に4つ。"""
+    from app import ranking as rk
+    from app import ui
+    with tempfile.TemporaryDirectory() as d:
+        cfg = Config(os.path.join(d, "config.yaml")).load()
+        import main as main_mod
+        app = main_mod.App(cfg)
+        assert app.ranking_in_main() and app.win_size == (1920, 1080)
+        assert app.rank_column_w(1920) == 480 and app.rank_column_w(1280) == 320
+        assert app.rank_column_w(800) == 0                      # メイン画面が狭くなりすぎるなら出さない
+        app.show_ranking = False                                # K キーで隠す
+        assert app.rank_column_w(1920) == 0
+        app.show_ranking = True
+        img = app.ranking_image({}, 480, 1080, True)
+        assert img.shape == (1080, 480, 3)
+        for k in range(4):                                      # 表を縦に4つ（各表の見出しの帯）
+            assert (img[1080 * k // 4 + 5] == ui.theme().panel).all(axis=1).sum() > 400
+        # カメラ（動画ファイル）: 列の上に 480×270、その下に表を縦に4つ
+        video = os.path.join(d, "cam.avi")
+        vw = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"MJPG"), 30, (320, 180))
+        for _ in range(10):
+            vw.write(np.full((180, 320, 3), 180, np.uint8))
+        vw.release()
+        app.rank_video = video
+        app.start_rank_camera()
+        try:
+            deadline = time.monotonic() + 5
+            while (not app.rank_camera or app.rank_camera.seq < 3) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            img = app.ranking_image({}, 480, 1080, True)
+            assert rk.camera_rect(480, 1080, True) == (0, 0, 480, 270)
+            assert abs(int(img[135, 240, 0]) - 180) <= 8           # カメラの映像
+            top = 270
+            for k in range(4):
+                y = top + (1080 - top) * k // 4 + 5
+                assert (img[y] == ui.theme().panel).all(axis=1).sum() > 400
+        finally:
+            app.stop_rank_camera()
+        # 設定画面でオフにすると別ウィンドウに戻す
+        from app import settings_dialog as sd
+        ch = sd.apply_general(cfg, {**_general_values(cfg), "ranking_in_main": False})
+        assert ch.get("layout") and not app.ranking_in_main() and app.rank_column_w(1920) == 0
+        assert not sd.apply_general(cfg, {**_general_values(cfg), "ranking_in_main": False}).get("layout")
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
