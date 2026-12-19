@@ -14,6 +14,7 @@ MAX_LAP = 999.0  # lap2firebase と同じく 999 秒以上は 999。最初の通
 # ゲート（ラップを数える）に使う ArUco の ID（固定。0〜3 は TinyViewPlus のマーカーと同じ。設定はしない）。
 # 5〜49 はパイロットを見分けるマーカー（app/pilot_markers.py。ゲートとしては数えない）
 GATE_IDS = (0, 1, 2, 3, 4)
+DETECT_MAX_W = 640      # ArUco はこの幅まで縮めてから探す
 ARUCO_IDS = GATE_IDS
 
 
@@ -36,10 +37,21 @@ class MarkerDetector:
 
     def detect(self, frame: np.ndarray) -> Detection:
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        # 大きい映像（HDMI 4 in 1 を 1080p で取り込んだ 960×540 など）は幅 DETECT_MAX_W まで縮めて探す（約半分の重さ）。
+        # ゲートのマーカーは大きいので縮めても見つかる。大きさの下限は高さに対する割合なので変わらない
+        scale = 1.0
+        if gray.shape[1] > DETECT_MAX_W:
+            scale = DETECT_MAX_W / gray.shape[1]
+            gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         corners, ids, _ = self.detector.detectMarkers(gray)
         if ids is None:
             return Detection(False)
-        min_side = gray.shape[0] * self.min_size_pct / 100.0
+        if scale != 1.0:
+            corners = [c / scale for c in corners]
+            gray_h = frame.shape[0]
+        else:
+            gray_h = gray.shape[0]
+        min_side = gray_h * self.min_size_pct / 100.0       # 元の映像の座標で比べる
         ok_corners, ok_ids = [], []
         for c, i in zip(corners, ids.flatten()):
             if int(i) not in self.ids:

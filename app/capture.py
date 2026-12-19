@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 NO_SIGNAL_SEC = 1.5     # これ以上フレームが来なければ NO SIGNAL
 REOPEN_SEC = 2.0        # 再接続を試みる間隔
 QR_SHOW_SEC = 0.5       # QR の枠を画面に残す時間
+QR_FLYING_SEC = 1.0     # 飛行中（計測中でスタートした後）に QR を探す間隔
 QR_NEW_SEC = 3.0        # QR がこれ以上見えていなかった後に読んだら、新しい QR（機体を起動し直した）とみなす
 
 
@@ -87,6 +88,7 @@ class ChannelWorker:
         self.active_t = 0.0             # 最後にゲート通過か QR の読み取りがあった時刻
         self.qr_pts = None              # 画面表示用の QR の四隅
         self.qr_t = 0.0
+        self._qr_try_t = 0.0            # 最後に QR を探した時刻（飛行中は QR_FLYING_SEC おき）
         self._seq = 0                   # フレーム番号（QR スレッドが同じフレームを読み直さないため）
 
         self._stop = threading.Event()
@@ -283,7 +285,13 @@ class ChannelWorker:
         self._notify_clear()
         if frame is None or seq == seen or (self.video and self.video.kind):     # 砂嵐の間は読まない
             return seen
-        name, pts = self.qr.read(frame) if self.qr else ("", None)
+        # QR は機体を起動したときにしか出ないので、飛行中は QR_FLYING_SEC おきにだけ探す（CPU を使いすぎない）。
+        # 飛行中も探すのは、バッテリーを素早く替えて砂嵐でクリアされないまま起動し直したときに、新しいエントリーにするため
+        now = time.monotonic()
+        try_qr = self.qr and (standby or now - self._qr_try_t >= QR_FLYING_SEC)
+        if try_qr:
+            self._qr_try_t = now
+        name, pts = self.qr.read(frame) if try_qr else ("", None)
         how = "QR"
         if not name and standby and self.pilot_markers:
             name, no, pts = self.pilot_markers.read(frame)

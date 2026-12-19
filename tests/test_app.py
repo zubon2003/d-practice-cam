@@ -1970,15 +1970,15 @@ def test_pilot_name_from_qr():
     from app.capture import ChannelWorker
     with tempfile.TemporaryDirectory() as d:
         # QR: 0〜0.6s（TARO。表示中に何度も読むがエントリーは1回）,
-        #     4.0〜4.6s（同じ TARO を起動し直した。タイムアウト前でもリセットしてエントリー）
-        # 通過: 1.0s 起点, 2.5s, 5.0s 起点, 6.5s → 3秒通過が無いので 9.6s ごろクリア
+        #     3.7〜5.0s（同じ TARO を起動し直した。飛行中なので 1 秒おきに探す。タイムアウト前でもリセットしてエントリー）
+        # 通過: 1.0s 起点, 2.5s, 5.5s 起点, 7.0s → 3秒通過が無いので 10.1s ごろクリア
         fps = 30
         video = os.path.join(d, "qr.avi")
         vw = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 480))
-        spans = [(0.7, 1.0), (2.2, 2.5), (4.7, 5.0), (6.2, 6.5)]
-        for i in range(int(10.2 * fps)):
+        spans = [(0.7, 1.0), (2.2, 2.5), (5.2, 5.5), (6.7, 7.0)]
+        for i in range(int(10.7 * fps)):
             ts = i / fps
-            if ts < 0.6 or 4.0 <= ts < 4.6:
+            if ts < 0.6 or 3.7 <= ts < 5.0:
                 vw.write(frame_with_qr("TARO"))
             elif any(a <= ts < b for a, b in spans):
                 vw.write(frame_with_markers())
@@ -1994,7 +1994,7 @@ def test_pilot_name_from_qr():
                           on_clear=lambda ch, band, name: clears.append((band, name)))
         w.set_measuring(True)
         w.start()
-        time.sleep(11.0)
+        time.sleep(11.5)
         w.stop()
 
         names = [(e.pilot_name, e.lap) for e in events]
