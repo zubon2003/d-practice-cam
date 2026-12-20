@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from dataclasses import dataclass
 
@@ -83,3 +84,58 @@ def find_receivers(device_names: list[str], max_count: int = 4,
         log.info("device %d: %s %s %s", d.index, d.name, d.path,
                  "(receiver)" if d in matched else "")
     return matched[:max_count]
+
+
+def path_key(path: str) -> str:
+    """DirectShow のデバイスパスと Media Foundation のシンボリックリンクを比べるための値
+    （小文字にして、最後の "#{" から後ろ（インターフェースの GUID）を除く）。"""
+    p = (path or "").lower()
+    i = p.rfind("#{")
+    return p[:i] if i > 0 else p
+
+
+def backend_name(backend) -> str:
+    return {getattr(cv2, "CAP_DSHOW", -1): "DirectShow", getattr(cv2, "CAP_MSMF", -2): "Media Foundation",
+            getattr(cv2, "CAP_AVFOUNDATION", -3): "AVFoundation", getattr(cv2, "CAP_V4L2", -4): "V4L2"}.get(
+        backend, str(backend))
+
+
+def use_media_foundation(api) -> bool:
+    """capture.api が mf（既定）で Windows なら、UVC 機器を Media Foundation で読む。"""
+    return sys.platform.startswith("win") and str(api or "mf").lower() != "dshow"
+
+
+def prepare_media_foundation() -> None:
+    """Media Foundation を初めて開く前に呼ぶ。変換の部品（HW transforms）を使わないと速く開く
+    （既定のままだと SV7 + Hagibis で開くのに約 1 分かかった）。"""
+    os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
+
+
+_msmf_cache: dict = {"t": 0.0, "list": []}
+
+
+def capture_target(dev: Receiver, api="mf") -> tuple[int, int]:
+    """dev（DirectShow で列挙したもの）を開くときの (番号, バックエンド)。
+    Media Foundation では番号の付き方が違うので、デバイスパス（USB ポート）で同じ機器を探す。
+    見つからなければ（仮想カメラなど）DirectShow のまま。"""
+    if not use_media_foundation(api) or dev.backend != getattr(cv2, "CAP_DSHOW", None):
+        return dev.index, dev.backend
+    import time
+    now = time.monotonic()
+    if now - _msmf_cache["t"] > 2.0:        # 1回の検索で何台も探すので、少しの間は列挙を使い回す
+        try:
+            _msmf_cache["list"] = list_devices(cv2.CAP_MSMF)
+        except Exception as e:
+            log.warning("Cannot list Media Foundation devices: %s", e)
+            _msmf_cache["list"] = []
+        _msmf_cache["t"] = now
+    msmf = _msmf_cache["list"]
+    key = path_key(dev.path)
+    m = [x for x in msmf if key and path_key(x.path) == key]
+    if not m and not dev.path:
+        m = [x for x in msmf if x.name == dev.name]
+        m = m if len(m) == 1 else []
+    if m:
+        return m[0].index, cv2.CAP_MSMF
+    log.info("%s: not in the Media Foundation devices. Using DirectShow", dev.name)
+    return dev.index, dev.backend

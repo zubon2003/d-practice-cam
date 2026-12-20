@@ -79,6 +79,22 @@ THEMES = {
 THEME_ORDER = ("dark", "light", "cyber")      # T キーで切り替える順
 DEFAULT_THEME = "dark"
 _theme = THEMES[DEFAULT_THEME]
+_overlay = False            # 映像の上の文字を描いている間（cyber の配色は size_k で小さくする）
+_list_k = 1.0               # タイムの一覧とランキングの文字の大きさ（display.list_text_pct / 100。どの配色でも）
+LIST_TEXT_PCT = (70, 150)   # 設定できる範囲（%）
+
+
+def set_list_text_scale(k: float) -> None:
+    global _list_k
+    try:
+        k = float(k)
+    except (TypeError, ValueError):
+        k = 1.0
+    _list_k = min(max(k, LIST_TEXT_PCT[0] / 100), LIST_TEXT_PCT[1] / 100)
+
+
+def list_text_k() -> float:
+    return _list_k
 
 
 def set_theme(name: str) -> Theme:
@@ -197,7 +213,8 @@ def _glyphs(s, scale, thick, font):
     if _needs_ja(s):
         return _ja_glyphs(s, round(scale, 3), thick >= 2)
     if _theme.font:
-        return _theme_glyphs(s, round(scale, 3), font or "text", _theme.size_k)
+        # 小さくするのは映像の上の文字だけ（タイムの一覧とランキングは list_text_pct の大きさ）
+        return _theme_glyphs(s, round(scale, 3), font or "text", _theme.size_k if _overlay else 1.0)
     return None
 
 
@@ -447,7 +464,8 @@ def draw_lap_list(canvas, rect, entries, best_walls=None, scroll=0, total=None, 
     cv2.rectangle(canvas, (x, y), (x + w - 1, y + h - 1), t.line, 1)
     lw = min(w, LIST_MAX_W)
     x0, x1 = x + (w - lw) // 2 + 12, x + (w + lw) // 2 - 12
-    sess_w = _text_size("[00] 0:00.00", LIST_SCALE, 2)[0]
+    ls = LIST_SCALE * _list_k       # 文字の大きさ（設定の display.list_text_pct）
+    sess_w = _text_size("[00] 0:00.00", ls, 2)[0]
     x_lap = x1 - sess_w - 14                # ラップの右端（周回数とトータルの列の左）
     n_rows = max(0, (h - 8) // LIST_ROW_H)
     entries = entries[:n_rows]
@@ -457,15 +475,15 @@ def draw_lap_list(canvas, rect, entries, best_walls=None, scroll=0, total=None, 
         if selected is not None and entries[i][4] == selected:     # 選んだラップ
             cv2.rectangle(canvas, (x0 - 8, row_y + 1), (x1 + 6, row_y + LIST_ROW_H - 2), t.warn, 2)
         if not lap_s:               # 起点（セッションの区切り）
-            _text(canvas, name, (x0, base), LIST_SCALE, t.sub, 2, outline=False)
+            _text(canvas, name, (x0, base), ls, t.sub, 2, outline=False)
             continue
-        lap_w = _text_size(lap_s, LIST_SCALE, 2)[0]
-        while name and _text_size(name, LIST_SCALE, 2)[0] > x_lap - lap_w - 10 - x0:
+        lap_w = _text_size(lap_s, ls, 2)[0]
+        while name and _text_size(name, ls, 2)[0] > x_lap - lap_w - 10 - x0:
             name = name[:-1]
-        _text(canvas, name, (x0, base), LIST_SCALE, t.sub if void else t.text, 2, outline=False)
-        _text(canvas, lap_s, (x_lap - lap_w, base), LIST_SCALE, color, 2, outline=False)
-        sw = _text_size(sess, LIST_SCALE, 2)[0]
-        _text(canvas, sess, (x1 - sw, base), LIST_SCALE, t.mark90 if e90 else t.sub, 2, outline=False)
+        _text(canvas, name, (x0, base), ls, t.sub if void else t.text, 2, outline=False)
+        _text(canvas, lap_s, (x_lap - lap_w, base), ls, color, 2, outline=False)
+        sw = _text_size(sess, ls, 2)[0]
+        _text(canvas, sess, (x1 - sw, base), ls, t.mark90 if e90 else t.sub, 2, outline=False)
         if c3:                      # 3周連続の記録の周: ラップの右に縦線（3行つながる）
             cv2.rectangle(canvas, (x_lap + 5, row_y), (x_lap + 8, row_y + LIST_ROW_H - 1), t.mark3, -1)
         if c2:                      # 2周連続の記録の周: その右にもう1本（2行つながる）
@@ -580,8 +598,18 @@ def _shade(canvas, x0, y0, x1, y1, k: float = 0.45) -> None:
     region[:] = (region.astype(np.float32) * k).astype(np.uint8)
 
 
-def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measuring, fps=0.0,
-              pilot=None, qr_pts=None, now=None, sectors=None, aspect=None, sector_rows=None, name_color=None):
+def draw_tile(*args, **kwargs):
+    """1ch 分の映像（_draw_tile）。映像の上の文字として描く（cyber の配色では小さく）。"""
+    global _overlay
+    _overlay = True
+    try:
+        return _draw_tile(*args, **kwargs)
+    finally:
+        _overlay = False
+
+
+def _draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measuring, fps=0.0,
+               pilot=None, qr_pts=None, now=None, sectors=None, aspect=None, sector_rows=None, name_color=None):
     """1ch 分の映像。一番上の行に「パイロット名（バンド名）  ストップウォッチ  FPS」、
     sectors（セクタータイムを測っているとき、S1〜S4）は一番下に1行で出す。
     last_pass は最後に数えた通過（起点を含む）の time.monotonic()。ストップウォッチはそこからの経過時間（計測中だけ）。

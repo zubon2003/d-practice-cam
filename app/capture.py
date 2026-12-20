@@ -68,6 +68,7 @@ class ChannelWorker:
         # 砂嵐などの間はマーカーを探さず、続いたらクリアする。設定が無ければ（テスト用）見ない
         self.video = VideoMonitor(no_video_cfg.get("clear_ms", 3000)) \
             if no_video_cfg and no_video_cfg.get("enabled", True) else None
+        self._no_video_logged = False   # 映像が無いことをログに出したか（出しっぱなしにしない）
         self.on_lap = on_lap
         self.min_lap_fn = min_lap_fn
         self.on_ignored = on_ignored    # minLap 以下で無視した通過を (ch, バンド, ラップ秒) で知らせる（音を鳴らすため）
@@ -209,6 +210,12 @@ class ChannelWorker:
             fails = 0
 
             no_video = bool(self.video and self.video.update(frame, t))
+            if no_video != self._no_video_logged and not is_file:
+                self._no_video_logged = no_video
+                if no_video:
+                    log.info("ch%d: no video (%s): marker search paused", self.ch + 1, self.video.kind)
+                else:
+                    log.info("ch%d: video back", self.ch + 1)
             det = Detection(False) if no_video else self.detector.detect(frame)
             with self.lock:
                 measuring = self.measuring

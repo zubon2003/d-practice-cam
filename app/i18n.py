@@ -81,6 +81,13 @@ JA = {
         "HDMI の 4 in 1 受信器を使う（2×2 の4分割、HDMI キャプチャ経由）",
     "HDMI capture device names (comma separated)": "HDMI キャプチャのデバイス名（カンマ区切り）",
     "HDMI capture frame rate": "HDMI キャプチャの fps",
+    "HDMI capture resolution (720p: the OSD QR may not be read)":
+        "HDMI キャプチャの解像度（720p は OSD の QR が読めないことがある）",
+    "Capture API (how the video is read)": "映像の取り込み方式",
+    "Media Foundation (default)": "Media Foundation（既定）",
+    "DirectShow": "DirectShow",
+    "Text size of the lap lists and the rankings (%, 70-150)": "ログ（ラップの一覧）とランキングの字の大きさ（%、70〜150）",
+    "Text size must be from 70 to 150 %": "字の大きさは 70〜150 % にしてください",
     "Ranking camera": "ランキングのカメラ",
     "Show the ranking on the right of the main window (off = separate window)":
         "ランキングをメイン画面の右に出す（オフ = 別ウィンドウ）",

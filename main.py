@@ -40,7 +40,8 @@ from app.sound import SoundPlayer
 from app.quad import POSITIONS as QUAD_POSITIONS, QuadSource, tile_rects
 from app.pilot_markers import PILOT_FILE, PilotRegistry
 from app.rank_camera import RankCamera, find_camera
-from app.receivers import find_receivers, has_device_names, list_devices, signature
+from app.receivers import (backend_name, capture_target, find_receivers, has_device_names, list_devices,
+                           prepare_media_foundation, signature)
 from app import ui
 from app.version import VERSION
 
@@ -57,6 +58,23 @@ RANK_COLUMN_RATIO = 0.25    # そのときのランキングの列の幅（ウ�
 RANK_COLUMN_MIN_W = 300
 MAIN_MIN_W = 640            # これより狭くなるならランキングの列を出さない
 DELETE_KEYS = (0x2E0000, 8)  # 選んだラップを無効にする/戻すキー（cv2.waitKeyEx の Delete、Backspace）
+KEY_CHATTER_SEC = 0.25       # 同じキーがこれより短い間にまた来たらチャタリングとして捨てる
+TITLE_BAR_H = 32             # ウィンドウを画面に収めるときのタイトルバーの高さ（目安）
+
+
+def work_area():
+    """画面のタスクバーを除いた所 (x, y, w, h)。Windows 以外・取れないときは None。"""
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        r = wintypes.RECT()
+        if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):     # SPI_GETWORKAREA
+            return r.left, r.top, r.right - r.left, r.bottom - r.top
+    except Exception:
+        pass
+    return None
 
 
 class App:
@@ -77,6 +95,7 @@ class App:
         self.measuring = False
         self.started_at = 0.0
         self.fullscreen = False
+        self.key_time = {}          # キーごとの最後に押された時刻（チャタリングを捨てる）
         self.message = None
         self.clicked_ch = None              # マウスでクリックされたタイル
         # 全ラップ（laps/laps.jsonl。日付では分けない）。映像の下のタイムの一覧とランキングはここから作る
@@ -154,8 +173,14 @@ class App:
                 log.warning("Ranking camera not found (name: %s, path: %s)", cfg.get("device_name"),
                             cfg.get("device_path"))
                 return
-            self.rank_camera = RankCamera(d.index, d.backend, cfg, d.name)
+            idx, backend = capture_target(d, self.capture_api())
+            log.info("Ranking camera: %s (%s)", d.name, backend_name(backend))
+            self.rank_camera = RankCamera(idx, backend, cfg, d.name)
         self.rank_camera.start()
+
+    def capture_api(self) -> str:
+        """UVC 機器を読む方式（capture.api）。mf（Media Foundation、既定）/ dshow（DirectShow）。Windows だけ。"""
+        return "dshow" if str(self.config.capture.get("api", "mf")).lower() == "dshow" else "mf"
 
     def rank_camera_enabled(self) -> bool:
         """ランキングのウィンドウにカメラを出すか（--rank-video なら設定に関係なく出す）。"""
@@ -196,11 +221,17 @@ class App:
                 names = self.config.quad.get("device_names", [])
                 if found:
                     r = found[0]
-                    sources = self.start_quad(r.index, r.backend, r.name, r.path or f"device{r.index}")
+                    idx, backend = capture_target(r, self.capture_api())
+                    log.info("HDMI capture: %s (%s)", r.name, backend_name(backend))
+                    sources = self.start_quad(idx, backend, r.name, r.path or f"device{r.index}")
                 self.message = None if found else \
                     f"No HDMI capture found for the 4-in-1 receiver (device names: {', '.join(names)})"
             else:
-                sources = [(r.index, r.backend, r.name, r.path) for r in found]
+                sources = []
+                for r in found:
+                    idx, backend = capture_target(r, self.capture_api())
+                    log.info("Receiver: %s (%s)", r.name, backend_name(backend))
+                    sources.append((idx, backend, r.name, r.path))
                 self.message = None if found else \
                     f"No receiver found (device names: {', '.join(self.config.receiver.get('device_names', []))})"
         for ch, (src, backend, name, path) in enumerate(sources):
@@ -502,8 +533,9 @@ class App:
         ui.set_theme(self.config.data.get("display", {}).get("theme", ui.DEFAULT_THEME))
         if changed.get("rank_camera"):
             self.start_rank_camera()
+        ui.set_list_text_scale(float(self.config.data.get("display", {}).get("list_text_pct", 100) or 100) / 100)
         if changed.get("layout") and not self.fullscreen:     # ランキングの出し方を変えたら、ウィンドウの大きさも合わせる
-            cv2.resizeWindow(WIN, *((COMBINED_W, COMBINED_H) if self.ranking_in_main() else (ui.CANVAS_W, ui.CANVAS_H)))
+            self.fit_window()
         if changed["receivers"] or changed["aruco"] or qr_changed or sectors_changed or changed.get("rank_camera_device"):
             self.scan()             # QR の設定は受信器を開き直すと反映（パイロット名は引き継ぐ）
 
@@ -520,7 +552,7 @@ class App:
         """メイン画面のウィンドウを開く（×ボタンの後に終了をキャンセルしたときも開き直す）。"""
         cv2.namedWindow(WIN, cv2.WINDOW_NORMAL)
         cv2.setWindowTitle(WIN, f"{APP_NAME} {VERSION}")
-        cv2.resizeWindow(WIN, *((COMBINED_W, COMBINED_H) if self.ranking_in_main() else (ui.CANVAS_W, ui.CANVAS_H)))
+        self.fit_window()
         cv2.setMouseCallback(WIN, self.on_mouse)
         if self.fullscreen:
             cv2.setWindowProperty(WIN, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
@@ -539,10 +571,43 @@ class App:
             log.info("Quit canceled")
         return ok
 
+    def debounce(self, key_ex: int, now: float | None = None) -> int:
+        """キーのチャタリング（同じキーが KEY_CHATTER_SEC 以内にまた来たもの）を捨てる（-1 にする）。
+        捨てたときも時刻を更新するので、押しっぱなしの繰り返しも続けては効かない。"""
+        if key_ex < 0:
+            return key_ex
+        now = time.monotonic() if now is None else now
+        last = self.key_time.get(key_ex)
+        self.key_time[key_ex] = now
+        if last is not None and now - last < KEY_CHATTER_SEC:
+            log.debug("key %d ignored (chatter)", key_ex)
+            return -1
+        return key_ex
+
+    def window_size(self) -> tuple[int, int]:
+        """メイン画面のウィンドウの大きさ。画面（タスクバーとタイトルバーを除いた所）に入らなければ縦横比のまま小さくする
+        （画面と同じ大きさだと、全画面を解除しても全画面のままに見える）。"""
+        w, h = (COMBINED_W, COMBINED_H) if self.ranking_in_main() else (ui.CANVAS_W, ui.CANVAS_H)
+        area = work_area()
+        if area:
+            k = min(1.0, (area[2] - 16) / w, (area[3] - TITLE_BAR_H - 16) / h)
+            w, h = int(w * k), int(h * k)
+        return w, h
+
+    def fit_window(self):
+        w, h = self.window_size()
+        cv2.resizeWindow(WIN, w, h)
+        area = work_area()
+        if area:
+            cv2.moveWindow(WIN, area[0] + (area[2] - w) // 2, area[1] + max(0, (area[3] - h - TITLE_BAR_H) // 2))
+
     def toggle_fullscreen(self):
         self.fullscreen = not self.fullscreen
         cv2.setWindowProperty(WIN, cv2.WND_PROP_FULLSCREEN,
                               cv2.WINDOW_FULLSCREEN if self.fullscreen else cv2.WINDOW_NORMAL)
+        if not self.fullscreen:
+            self.fit_window()
+        log.info("Full screen: %s", "on" if self.fullscreen else "off")
 
     def endurance_sec(self) -> float:
         """耐久の秒数（!trackSetting の sessionTime1、無ければ90）。"""
@@ -635,6 +700,7 @@ class App:
 
     # ---------- メインループ ----------
     def run(self):
+        prepare_media_foundation()           # Media Foundation を初めて開く前に
         self.fb.connect()
         self.fb.ensure_day_node()            # 起動時にも日付ノードを確認
         self.start_rank_camera()
@@ -645,6 +711,7 @@ class App:
         rank_state = {}
         dc = self.config.data.get("display", {})
         ui.set_theme(dc.get("theme", ui.DEFAULT_THEME))
+        ui.set_list_text_scale(float(dc.get("list_text_pct", 100) or 100) / 100)
         pacer = ui.RenderPacer(float(dc.get("fps", 30)), float(dc.get("low_fps", 10)),
                                float(dc.get("fps_threshold", 28)))
         try:
@@ -687,7 +754,7 @@ class App:
                         cv2.line(img, (win_w - col_w, 0), (win_w - col_w, img.shape[0]), ui.theme().line, 2)
                     cv2.imshow(WIN, img)
                 self.update_ranking_window(rank_state)
-                key_ex = cv2.waitKeyEx(15)          # Delete は下位8ビットに入らないので waitKeyEx
+                key_ex = self.debounce(cv2.waitKeyEx(15))     # Delete は下位8ビットに入らないので waitKeyEx
                 key = key_ex & 0xFF
                 if key_ex in DELETE_KEYS:           # 選んだラップを無効にする/戻す。計測中もできる
                     self.void_selected()

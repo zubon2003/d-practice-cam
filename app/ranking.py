@@ -21,7 +21,7 @@ import collections
 import cv2
 import numpy as np
 
-from .ui import _text, _text_size, theme
+from .ui import _text, _text_size, list_text_k, theme
 
 
 WIN_W, WIN_H = 460, 960     # 4つの表を縦に並べるので縦長
@@ -108,18 +108,29 @@ def compute(laps_by_rx: dict, endurance_sec: float = ENDURANCE_SEC):
 
 
 # ---------- 描画 ----------
-def _put(img, s, x, y, color, thick=1, right=False):
-    """x は左端（right なら右端）。日本語のパイロット名は日本語フォントで描く（ui._text）。"""
+def _scale() -> float:
+    """表の文字の大きさ（設定の display.list_text_pct を掛ける）。"""
+    return SCALE * list_text_k()
+
+
+def _put(img, s, x, y, color, thick=1, right=False, max_w=0):
+    """x は左端（right なら右端）。日本語のパイロット名は日本語フォントで描く（ui._text）。
+    max_w があれば、それより広いときは文字を小さくして収める（文字を大きくしたときの表の名前）。"""
+    scale = _scale()
+    w = _text_size(s, scale, thick)[0]
+    if max_w and w > max_w:
+        scale = round(scale * max_w / w, 3)
+        w = _text_size(s, scale, thick)[0]
     if right:
-        x -= _text_size(s, SCALE, thick)[0]
-    _text(img, s, (x, y), SCALE, color, thick, outline=False)
+        x -= w
+    _text(img, s, (x, y), scale, color, thick, outline=False)
 
 
 def _fit(s: str, width: int) -> str:
     """幅に収まらなければ末尾を .. にして切る。"""
-    if _text_size(s, SCALE, 1)[0] <= width:
+    if _text_size(s, _scale(), 1)[0] <= width:
         return s
-    while s and _text_size(s + "..", SCALE, 1)[0] > width:
+    while s and _text_size(s + "..", _scale(), 1)[0] > width:
         s = s[:-1]
     return s + ".."
 
@@ -138,7 +149,9 @@ def _table(img, width, y_top, y_end, title, heads, rows, title_color=None, page:
     t = theme()
     row_thick = 1 if t.name == "dark" else 2     # 明るい配色では日光の下でも読めるよう太字
     img[y_top:y_top + TITLE_H + HEAD_H] = t.panel
-    _put(img, title, 10, y_top + TITLE_H - 11, title_color or t.text, 2)
+    rows_fit = max(0, (y_end - y_top - TITLE_H - HEAD_H) // ROW_H)
+    paged = bool(rows_fit) and len(rows) > rows_fit
+    _put(img, title, 10, y_top + TITLE_H - 11, title_color or t.text, 2, max_w=width - 20 - (50 if paged else 0))
     for (h, x, right) in heads:
         _put(img, h, x, y_top + TITLE_H + HEAD_H - 9, t.sub, 2, right)
     top = y_top + TITLE_H + HEAD_H

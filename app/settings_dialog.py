@@ -5,6 +5,8 @@
 Firebase は隠し機能なので、firebase.yaml があるときだけルート・鍵の項目を出す。"""
 from __future__ import annotations
 
+import sys
+
 from .config import DEFAULT_TRACK_SETTING, validate_root
 from .laptimer import GATE_CHOICES, SECTOR_NAMES
 from .i18n import tr
@@ -252,11 +254,18 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
          (config.data.get("display") or {}).get("ranking_in_main", True)),
         ("ranking_page_sec", tr("Ranking page interval when not all pilots fit (s; 0 = top only)"),
          (config.data.get("display") or {}).get("ranking_page_sec", 5)),
+        ("list_text_pct", tr("Text size of the lap lists and the rankings (%, 70-150)"),
+         (config.data.get("display") or {}).get("list_text_pct", 100)),
+        *([("capture_api", tr("Capture API (how the video is read)"),
+            "dshow" if str(config.capture.get("api", "mf")).lower() == "dshow" else "mf")]
+          if sys.platform.startswith("win") else []),
         ("device_names", tr("Receiver device names (comma separated)"), ", ".join(config.receiver.get("device_names", []))),
         ("quad_enabled", tr("Use an HDMI 4-in-1 receiver (2x2 split, through an HDMI capture)"),
          (config.data.get("quad") or {}).get("enabled", False)),
         ("quad_device_names", tr("HDMI capture device names (comma separated)"),
          ", ".join((config.data.get("quad") or {}).get("device_names", []))),
+        ("quad_res", tr("HDMI capture resolution (720p: the OSD QR may not be read)"),
+         "720" if int((config.data.get("quad") or {}).get("height", 1080) or 1080) == 720 else "1080"),
         ("quad_fps", tr("HDMI capture frame rate"), str(int((config.data.get("quad") or {}).get("fps", 30)))),
         ("marker_type", tr("Marker type"), ar.get("marker_type", "fgm")),
         ("min_size_pct", tr("Minimum ArUco marker size (%)"), ar.get("min_size_pct", 5)),
@@ -282,12 +291,15 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
         if key in ("laprf_enabled", "quad_enabled", "ranking_in_main"):
             v = tk.BooleanVar(value=bool(value))
             ttk.Checkbutton(g, variable=v).grid(row=r, column=1, sticky="w", pady=2)
-        elif key in ("marker_type", "theme", "language", "quad_fps"):
+        elif key in ("marker_type", "theme", "language", "quad_fps", "quad_res", "capture_api"):
             # 言語の名前は、その言語で書く（どちらの言語の画面からでも選べるように）
             choices = {"marker_type": (("FpvGateMarker (FGM)", "fgm"), ("ArUco", "aruco")),
                        "theme": ((tr("Dark"), "dark"), (tr("Light (for sunlight)"), "light"), (tr("Cyber"), "cyber")),
                        "language": (("English", "en"), ("日本語", "ja")),
-                       "quad_fps": (("30 fps", "30"), ("60 fps", "60"))}[key]
+                       "quad_fps": (("30 fps", "30"), ("60 fps", "60")),
+                       "quad_res": (("1920x1080 (1080p)", "1080"), ("1280x720 (720p)", "720")),
+                       "capture_api": ((tr("Media Foundation (default)"), "mf"),
+                                       (tr("DirectShow"), "dshow"))}[key]
             mf = ttk.Frame(g)
             mf.grid(row=r, column=1, sticky="w", pady=2)
             for text, val in choices:
@@ -657,6 +669,8 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
                 "quad_enabled": bool(gvars["quad_enabled"].get()),
                 "quad_device_names": [s.strip() for s in gvars["quad_device_names"].get().split(",") if s.strip()],
                 "quad_fps": 60 if gvars["quad_fps"].get() == "60" else 30,
+                "quad_height": 720 if gvars["quad_res"].get() == "720" else 1080,
+                "list_text_pct": _num(gvars["list_text_pct"].get(), float),
                 "marker_type": gvars["marker_type"].get().strip().lower(),
                 "min_size_pct": _num(gvars["min_size_pct"].get(), float),
                 "min_markers": int(_num(gvars["min_markers"].get(), int)),
@@ -684,6 +698,10 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
                     raise ValueError(tr("Video file not found: {path}", path=rcv["video_file"]))
             elif rcv["enabled"] and not rcv["device_name"]:
                 raise ValueError(tr("Choose the camera for the ranking window"))
+            if "capture_api" in gvars:
+                general["capture_api"] = "dshow" if gvars["capture_api"].get() == "dshow" else "mf"
+            if not 70 <= general["list_text_pct"] <= 150:
+                raise ValueError(tr("Text size must be from 70 to 150 %"))
             if general["ranking_page_sec"] < 0:
                 raise ValueError(tr("Ranking page interval must be 0 or more"))
             if general["rank_camera"]["trail_sec"] < 0:
@@ -761,6 +779,12 @@ def apply_general(config, general: dict) -> dict:
         changed["layout"] = True    # ランキングの出し方。ウィンドウの大きさを合わせる
     if "ranking_page_sec" in general:     # 描くときに読むので、開き直しなどは要らない
         config.data.setdefault("display", {})["ranking_page_sec"] = general["ranking_page_sec"]
+    if "list_text_pct" in general:  # 描くときに読むので、開き直しなどは要らない
+        config.data.setdefault("display", {})["list_text_pct"] = general["list_text_pct"]
+    if "capture_api" in general and             str(config.data.setdefault("capture", {}).get("api", "mf")).lower() != general["capture_api"]:
+        config.data["capture"]["api"] = general["capture_api"]     # 受信器もランキングのカメラも開き直す
+        changed["receivers"] = True
+        changed["rank_camera"] = True
     if "theme" in general:          # 配色は描くときに読むので、開き直しなどは要らない
         config.data.setdefault("display", {})["theme"] = general["theme"]
     if "language" in general:       # Tk の画面の言語。次に開いた画面から
@@ -785,7 +809,8 @@ def apply_general(config, general: dict) -> dict:
         changed["receivers"] = True
     quad = config.data.setdefault("quad", {})
     for key, new in (("enabled", general.get("quad_enabled")), ("device_names", general.get("quad_device_names")),
-                     ("fps", general.get("quad_fps"))):
+                     ("fps", general.get("quad_fps")), ("height", general.get("quad_height")),
+                     ("width", {720: 1280, 1080: 1920}.get(general.get("quad_height")))):
         if new is not None and quad.get(key) != new:     # HDMI 4 in 1 受信器。変わったら受信器を探し直す
             quad[key] = new
             changed["receivers"] = True

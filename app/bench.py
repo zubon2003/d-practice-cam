@@ -27,7 +27,7 @@ from .laptimer import make_detector
 from .pilot_markers import PilotMarkerReader
 from .qr import QRReader
 from .quad import QuadSource, configure_capture, crop, tile_rects
-from .receivers import default_backend, find_receivers, list_devices
+from .receivers import default_backend, find_receivers, list_devices, path_key
 from .video_monitor import classify
 
 BENCH_FILE = "d-practice-cam_bench.txt"
@@ -129,6 +129,9 @@ def bench_capture(rep: Report, devices: list, cfg: dict, quad: bool, seconds: fl
     rep(f"  Requested: {want}")
     tries = [("default", None, False)]
     if sys.platform.startswith("win"):
+        api = str(cfg.get("api") or "mf").lower()
+        rep(f"  The app reads with {'DirectShow' if api == 'dshow' else 'MSMF (Media Foundation)'} "
+            f"(capture.api: {api}; 'default' below is DirectShow)")
         tries += [("MSMF", cv2.CAP_MSMF, False), ("MSMF + HW decode", cv2.CAP_MSMF, True)]
         # MSMF は既定のままだと開くのに約 1 分かかった（SV7 + Hagibis）。変換の部品（HW transforms）を
         # 使わないようにすると速く開くことが多いので、その設定で測る（MSMF を初めて開く前に決める必要がある）
@@ -147,7 +150,7 @@ def bench_capture(rep: Report, devices: list, cfg: dict, quad: bool, seconds: fl
                 except Exception:
                     msmf_devs = []
             for d in devices:       # MSMF はデバイスの番号の付き方が違うので、名前とパスで探す
-                m = [x for x in msmf_devs if d.path and x.path == d.path] or [x for x in msmf_devs if x.name == d.name]
+                m = [x for x in msmf_devs if d.path and path_key(x.path) == path_key(d.path)] or                     [x for x in msmf_devs if x.name == d.name]
                 if m:
                     targets.append((m[0].index, cv2.CAP_MSMF, d.name))
         if not targets:
@@ -380,6 +383,7 @@ def run_bench(config, videos: list[str] | None, quad_flag: bool, fps: int | None
             rep(f"  Devices on this PC: {', '.join(d.name for d in list_devices()) or 'none'}")
         else:
             rep(f"  Device(s): {', '.join(d.name for d in devs)} (default backend {_backend_name(default_backend())})")
+            cfg["api"] = config.capture.get("api", "mf")
             bench_capture(rep, devs, cfg, quad, seconds, frames)
     rep("")
     rep("2. Processing (per frame, this PC)")

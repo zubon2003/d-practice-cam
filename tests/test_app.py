@@ -992,8 +992,12 @@ def test_video_monitor():
     assert kinds(_scene(0), np.full((240, 320, 3), 128, np.uint8)) == ["", ""]
     assert kinds(frame_with_markers(), frame_with_markers()) == ["", ""]
 
-    # 調べる間隔: 映像がある間は1秒、映像が無い間は0.1秒。その間は前の結果を返す
-    assert vm.CHECK_SEC == 1.0 and vm.LOST_CHECK_SEC == 0.1
+    # 既定はフレームごとに調べる（砂嵐になったフレームからマーカーを探さない）
+    assert vm.CHECK_SEC == 0 and vm.LOST_CHECK_SEC == 0
+    m = vm.VideoMonitor()
+    assert [m.update(f, t) for f, t in ((_scene(0), 0.0), (_scene(1), 0.01), (_snow(rng), 0.02), (_snow(rng), 0.03),
+                                        (_scene(2), 0.04))] == ["", "", "snow", "snow", ""]
+    # 間隔を決めたとき（映像がある間は1秒、映像が無い間は0.1秒）は、その間は前の結果を返す
     checks = []
     orig = vm.classify
     vm.classify = lambda f, p: checks.append(1) or orig(f, p)
@@ -1006,7 +1010,7 @@ def test_video_monitor():
                 out.append((m.update(f, t), bool(checks)))
             return out
 
-        m = vm.VideoMonitor()
+        m = vm.VideoMonitor(check_sec=1.0, lost_check_sec=0.1)
         s1, s2, s3 = _snow(rng), _snow(rng), _snow(rng)
         a, b, c = _scene(0), _scene(1), _scene(2)
         assert checked(m, (a, 0.0), (b, 0.5), (c, 0.99)) == [("", True), ("", False), ("", False)]
@@ -2724,6 +2728,64 @@ def test_ranking_in_main_window():
         ch = sd.apply_general(cfg, {**_general_values(cfg), "ranking_in_main": False})
         assert ch.get("layout") and not app.ranking_in_main() and app.rank_column_w(1920) == 0
         assert not sd.apply_general(cfg, {**_general_values(cfg), "ranking_in_main": False}).get("layout")
+
+def test_key_chatter_text_size_and_capture_api():
+    """キーのチャタリングを捨てる。一覧とランキングの文字の大きさ。Media Foundation の機器の対応付け。"""
+    import main as main_mod
+    from app import receivers as rc
+    from app import ranking as rk
+    from app import ui
+    app = types.SimpleNamespace(key_time={})
+    deb = lambda k, t: main_mod.App.debounce(app, k, t)
+    assert deb(-1, 0.0) == -1
+    assert deb(ord("s"), 1.0) == ord("s")
+    assert deb(ord("s"), 1.1) == -1                 # 0.25 秒以内の同じキーはチャタリング
+    assert deb(ord("s"), 1.3) == -1                 # 捨てたときも時刻を更新する（続く繰り返しも効かない）
+    assert deb(ord("t"), 1.31) == ord("t")          # 別のキーは効く
+    assert deb(ord("s"), 1.6) == ord("s")
+
+    # 文字の大きさ: 一覧とランキングだけ。範囲外は 70〜150 % に収める
+    ui.set_theme("cyber")
+    try:
+        ui.set_list_text_scale(1.0)
+        w100 = rk._text_size("BEST LAP", rk._scale(), 2)[0]
+        ui.set_list_text_scale(1.3)
+        assert rk._text_size("BEST LAP", rk._scale(), 2)[0] > w100 * 1.2
+        ui.set_list_text_scale(9)
+        assert ui.list_text_k() == 1.5
+        img = rk.render_ranking([("TARO", 12.34)], [], [], width=480, height=1080)
+        assert img.shape == (1080, 480, 3)          # 大きくしても表の名前は幅に収めて描ける
+        # 映像の上の文字（cyber）は小さいまま: 同じ大きさの指定でも映像の上では狭い
+        wide = ui._text_size("TARO", 1.0)[0]
+        ui._overlay = True
+        try:
+            assert ui._text_size("TARO", 1.0)[0] < wide
+        finally:
+            ui._overlay = False
+    finally:
+        ui.set_list_text_scale(1.0)
+        ui.set_theme("dark")
+
+    # DirectShow のデバイスパスと Media Foundation のシンボリックリンクは、GUID の前までで比べる
+    ds = "\\\\?\\usb#vid_534d&pid_2109&mi_00#7&1a2b3c&0&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\\global"
+    mf = "\\\\?\\USB#VID_534D&PID_2109&MI_00#7&1A2B3C&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\\global"
+    assert rc.path_key(ds) == rc.path_key(mf) and rc.path_key("") == ""
+    assert not rc.use_media_foundation("dshow")
+    assert rc.use_media_foundation("mf") == sys.platform.startswith("win")
+    dev = rc.Receiver(index=1, backend=cv2.CAP_DSHOW, name="USB Video", path=ds)
+    assert rc.capture_target(dev, "dshow") == (1, cv2.CAP_DSHOW)
+    if sys.platform.startswith("win"):
+        orig = rc.list_devices
+        rc._msmf_cache["t"] = 0.0
+        rc.list_devices = lambda backend=None: [rc.Receiver(index=0, backend=cv2.CAP_MSMF, name="USB Video", path=mf)]
+        try:
+            assert rc.capture_target(dev, "mf") == (0, cv2.CAP_MSMF)
+            rc._msmf_cache["t"] = 0.0
+            other = rc.Receiver(index=2, backend=cv2.CAP_DSHOW, name="OBS Virtual Camera", path="")
+            assert rc.capture_target(other, "mf") == (2, cv2.CAP_DSHOW)     # 仮想カメラなどは DirectShow のまま
+        finally:
+            rc.list_devices = orig
+            rc._msmf_cache["t"] = 0.0
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

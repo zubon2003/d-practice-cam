@@ -67,15 +67,18 @@ DEFAULT_CONFIG = {
         {"band": "E1"},
         {"band": "A8"},
     ],
-    "capture": {"width": 640, "height": 480, "fps": 30},
+    # api: Windows で UVC 機器（受信器・HDMI キャプチャ・ランキングのカメラ）を読む方式。
+    #   mf（Media Foundation、既定）/ dshow（DirectShow）。Media Foundation に出てこない機器（仮想カメラなど）は DirectShow
+    "capture": {"width": 640, "height": 480, "fps": 30, "api": "mf"},
     # メイン画面の描画（取り込み・ArUco 検出は間引かない）
     "display": {
         "fps": 30,             # ふだんの描画の上限
         "low_fps": 10,         # どれかの ch の取り込み FPS が fps_threshold を下回ったら、この fps に間引く
         "fps_threshold": 28,
-        "theme": "dark",       # 配色。dark（濃い地）/ light（白い地、日光の下で見やすい）/ cyber（発光・走査線）。T キーで切り替え
+        "theme": "dark",       # 配色。dark（濃い地）/ light（白い地、日光の下で見やすい）/ cyber（発光）。T キーで切り替え
         "ranking_in_main": True,   # ランキングをメイン画面の右の列に出す（1920×1080 向け）。false なら別ウィンドウ
         "ranking_page_sec": 5,    # ランキングの表に入りきらないとき、この秒数ごとに次の人たちを出す。0 なら上から入るだけ
+        "list_text_pct": 100,  # タイムの一覧とランキングの文字の大きさ（%、70〜150）。映像の上の文字は変わらない
         "language": "en",      # 設定画面など Tk の画面の言語。en / ja（メイン画面とログは英語のまま）
     },
     "aruco": {

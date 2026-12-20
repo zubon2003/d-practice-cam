@@ -48,10 +48,12 @@ capture:
   width: 640
   height: 480
   fps: 30
+  api: mf                         # Windows の取り込み方式。mf（Media Foundation、既定）/ dshow（DirectShow）
 display:
   theme: dark                     # 配色。dark（濃い地）/ light（白い地、日光の下で見やすい）。T キー・設定画面でも切り替えられる
   language: en                    # 設定画面など Tk の画面の言語。en / ja（メイン画面とログは英語のまま）
   ranking_in_main: true           # ランキングをメイン画面の右の列に出す（1920×1080 向け）。false なら別ウィンドウ
+  list_text_pct: 100              # タイムの一覧とランキングの文字の大きさ（%、70〜150）
 aruco:
   marker_type: fgm                # fgm（FpvGateMarker、既定）/ aruco（ArUco、TinyViewPlus と共通）
   dictionary: DICT_4X4_50

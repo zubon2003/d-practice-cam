@@ -49,7 +49,7 @@ The app splits the one video into top-left = CH1, top-right = CH2, bottom-left =
 3. If the capture is not found, enter its device name (listed in the log of debug.bat) under `HDMI capture device names`
 
 - Set each channel's band on the receiver. The bands in the app (keys 1 to 4) are for the display and the announcements (remembered for each position of the split)
-- By default the capture is read at 1920x1080, 30 fps, MJPG (each quarter is 960x540). At 1280x720 a quarter is only 640x360 and the QR code in the drone's OSD is too small to read. Choose 60 fps with `HDMI capture frame rate` in the settings (or start with `--fps 60`; a capture that cannot do 60 fps runs at its maximum). To change the resolution, edit `width` / `height` under `quad` in `config.yaml`
+- By default the capture is read at 1920x1080, 30 fps, MJPG (each quarter is 960x540). At 1280x720 a quarter is only 640x360 and the QR code in the drone's OSD is too small to read. Choose 60 fps with `HDMI capture frame rate` in the settings (or start with `--fps 60`; a capture that cannot do 60 fps runs at its maximum). You can also choose 1280x720 with `HDMI capture resolution` in the settings
 - If the receiver draws a frame or text at the edges and the split is off, set where each channel is cut out with `tiles` under `quad` in `config.yaml` (`[x, y, w, h]` as fractions of the video width and height)
 - Unlike 4 USB receivers there is only one video, so each channel's fps is the capture's fps
 - Each quarter is the receiver's 4:3 video stretched to 16:9, so the app shows it back at 4:3
@@ -102,8 +102,8 @@ If there are lap records from before, the app **asks whether to delete them** be
 
 - The first pass on each channel is the start. Every pass after that times a lap. A pass at or below `minLap` (the minimum lap time) plays an error sound and is not counted (no sound if it is 3 seconds or less after the last counted pass, such as the same gate seen twice).
 - 60 seconds after the last pass (the default; you can change it on the General tab in the settings), the channel's frequency is released and it is "cleared". The next pass is a new start.
-- While there is no video (static, or the receiver's blue or black screen), the app does not look for markers. Video is checked every second while there is video and every 0.1 seconds while there is none. If the loss lasts 3 seconds after it is noticed (the default; 0 = never), the channel is cleared, up to about 4 seconds after the video is lost. A shorter loss of video does not end the session.
-- **Seeing older laps**: The text size of the list stays the same; a larger window (or full screen) shows more rows. To see older laps that do not fit, turn the mouse wheel over that channel's list, or use the scroll bar at its right edge (drag the bar, or click above or below it to move one page). While you are looking at older laps, new laps do not move the list; scroll back up to go to the newest.
+- While there is no video (static, or the receiver's blue or black screen), the app does not look for markers. Video is checked on every frame, so marker search stops from the first frame of static (static makes marker detection slow and lowers the fps) and starts again as soon as the video is back (a new pilot's QR code is read too). If the loss lasts 3 seconds after it is noticed (the default; 0 = never), the channel is cleared, up to about 4 seconds after the video is lost. A shorter loss of video does not end the session.
+- **Seeing older laps**: The text size of the list stays the same (set it with `Text size of the lap lists and the rankings` in the settings); a larger window (or full screen) shows more rows. To see older laps that do not fit, turn the mouse wheel over that channel's list, or use the scroll bar at its right edge (drag the bar, or click above or below it to move one page). While you are looking at older laps, new laps do not move the list; scroll back up to go to the newest.
 - **Lap records**: Every pass is added to `laps/laps.jsonl` next to the exe (one file, not split by date). When the app starts and this file exists, it asks whether to delete it. **OK** deletes it and starts empty; **Cancel** keeps it and goes on recording after it (the lap list and ranking continue too). A deleted file cannot be brought back.
 
 ### 3. See the ranking (K key)
@@ -158,7 +158,7 @@ The lap stays in the list, grayed out and crossed through, and is left out of th
 | C | Clear the light trails of the ranking camera (lighten composite) |
 | Click a lap, then Delete | Mark that lap as wrong / bring it back (works while timing too) |
 | T | Switch the colors: dark (the default) → light (easy to read in sunlight) → cyber → dark |
-| F | Full screen (Esc to exit) |
+| F | Full screen (Esc to exit; the window then fits the screen) |
 | R | Search for receivers again (standby only; normally automatic) |
 | Q | Quit (asks first; the window's close button asks too. Esc does not quit) |
 
@@ -254,9 +254,12 @@ The settings dialog can be shown in English or Japanese (`Language of this windo
 | `Language of this window` | English | Language of the settings dialog and other dialogs (English / Japanese) |
 | `CH1 band` to `CH4 band` | | Band of each channel (you can also change it with keys 1-4 or by clicking the video) |
 | `Color theme (T key)` | Dark | Color theme. Light uses a white background that is easier to read in sunlight. Cyber looks like a computer screen in a TV drama (see below) |
+| `Text size of the lap lists and the rankings (%)` | 100 | Text size of the lap lists and the ranking tables (70-150 %, every color theme). The text on the videos does not change |
+| `Capture API` | Media Foundation | Windows only. How the receivers, the HDMI capture and the ranking camera are read: Media Foundation (the default) or DirectShow. Devices that Media Foundation does not list (virtual cameras, for example) are read with DirectShow |
 | `Receiver device names` | | Names of video devices to use as receivers (comma separated; part of the name is enough) |
 | `Use an HDMI 4-in-1 receiver` | Off | Read a 2x2 split video through an HDMI capture and split it into 4 channels ([Using an HDMI 4-in-1 receiver](#using-an-hdmi-4-in-1-receiver)) |
 | `HDMI capture device names` | USB Video, USB3.0 Video, HDMI, Capture | Names of the HDMI capture that reads the 4-in-1 receiver (comma separated; part of the name is enough). The first one found is used |
+| `HDMI capture resolution` | 1920x1080 | Resolution for reading the 4-in-1 receiver (1920x1080 / 1280x720). At 1280x720 a quarter is 640x360 and the QR code in the OSD may not be read |
 | `HDMI capture frame rate` | 30 fps | Frame rate for reading the 4-in-1 receiver (30 / 60). 60 gives finer pass times but nearly doubles the PC load |
 | `Marker type` | FGM | Marker type (FGM / ArUco) |
 | `Minimum ArUco marker size (%)` | 5 | Minimum ArUco marker size relative to the video height. Smaller markers are ignored (avoids reacting to distant gates) |
@@ -324,7 +327,7 @@ Put S1, S2 and S3 gates on the course to time each sector.
 
 ### Cyber theme
 
-- Text uses Orbitron (the stopwatch uses the 7-segment DSEG7), and glows cyan. Text is a little smaller than in dark
+- Text uses Orbitron (the stopwatch uses the 7-segment DSEG7), and glows cyan. The text on the videos is a little smaller than in dark (the lap lists and the rankings use `Text size of the lap lists and the rankings`)
 - The pilot names at the top left of the videos are red, green, blue and yellow from the left (red and green for 2 pilots)
 - The fps at the top right of each video is white (yellow or red when it is slow)
 - Press T or change the color theme in the settings to go back to dark or light at any time
