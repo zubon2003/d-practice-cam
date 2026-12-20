@@ -29,25 +29,33 @@ SPEECH_LANG_KEYS = SPEECH_TEXT_KEYS + ("voice",)
 # 5.8GHz の一般的なバンド/ch 名（リストに無い名前も直接入力できる）
 BAND_CHOICES = [f"{b}{n}" for b in "RFEAB" for n in range(1, 9)] + [f"L{n}" for n in range(1, 9)]
 
-_mac_tk_ready = False
+_mac_tk_root = None
 
 
 def prepare_tk_before_opencv() -> None:
-    """Mac では OpenCV の画面より先に Tk を1度作っておく（ほかの OS では何もしない）。
+    """Mac では OpenCV の画面より先に Tk を作り、アプリが終わるまで（隠して）開いておく（ほかの OS では何もしない）。
     OpenCV が先に Cocoa のアプリ（NSApplication）を作ると、後で Tk を開いたときに
-    「-[NSApplication macOSVersion]: unrecognized selector」で落ちる。Tk が先に作れば、Tk を閉じても
-    Cocoa のアプリは Tk のもののまま残り、OpenCV もそれを使う。
-    作った Tk はすぐ閉じる（開いたままだと、設定画面などの mainloop が閉じても終わらなくなる）。"""
-    global _mac_tk_ready
+    「-[NSApplication macOSVersion]: unrecognized selector」で落ちる。Tk が先なら OpenCV はそれを使う。
+    Tk を閉じてしまうと、その後に来る Cocoa のイベントで「Tcl_FindHashEntry on deleted table」で落ちる。
+    Tk が1つ開いたままだと、設定画面などを閉じても mainloop が終わらないので、閉じるときに quit() も呼ぶ。"""
+    global _mac_tk_root
     import sys
-    if sys.platform != "darwin" or _mac_tk_ready:
+    if sys.platform != "darwin" or _mac_tk_root is not None:
         return
     import tkinter as tk
-    root = tk.Tk()
-    root.withdraw()
-    root.update()
-    root.destroy()
-    _mac_tk_ready = True
+    _mac_tk_root = tk.Tk()
+    _mac_tk_root.withdraw()
+    orig_destroy = tk.Tk.destroy
+
+    def destroy(self):
+        if self is not _mac_tk_root:
+            try:
+                self.quit()         # この画面の mainloop を終わらせる（隠した Tk があっても）
+            except tk.TclError:
+                pass
+        orig_destroy(self)
+
+    tk.Tk.destroy = destroy
 
 
 def ask_clear_laps(passes: int, path: str) -> bool:
