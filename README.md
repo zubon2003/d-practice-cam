@@ -306,6 +306,17 @@ Sets how a pilot name is read in Japanese announcements (for example `CHO!` -> `
 
 Other items (`betterLap`, `lapMeterMax`, and so on) are not used by this app.
 
+#### Sector times
+
+Put S1, S2 and S3 gates on the course to time each sector.
+
+- Turn on `Measure sector times (S1-S4)` and choose the marker of the start, S1, S2 and S3 gates from **FGM / ArUco 0-4** (a different marker for each gate)
+- S1 = start to S1, S2 = S1 to S2, S3 = S2 to S3, S4 = S3 to start. Laps are counted only at the start gate
+- Sectors are recorded only for laps that pass start → S1 → S2 → S3 → start in order (a lap with a missed gate is counted as a lap only)
+- The main window makes the lap lists shorter and shows the ranking of the best time of each of S1-S4 at the bottom. When it does not fit, it pages every `Ranking page interval` seconds
+- While it is on, the marker type in General is not used. Turn it off to go back to the usual window and timing
+- Sector times are saved as `sectors` in the lap lines of `laps/laps.jsonl` (and logged as `sectors 3.10 / 2.85 / ...`)
+
 ## Troubleshooting
 
 - **Version**: The version is the build date (for example `20261110`). It appears in the window title, at the bottom right of the standby banner, and at the top of the log. Please include it when you report a problem.

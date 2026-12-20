@@ -10,7 +10,7 @@ from typing import Callable
 
 import cv2
 
-from .laptimer import Detection, LapTimer, MarkerDetector
+from .laptimer import Detection, LapTimer, MarkerDetector, SectorTracker, sector_gates
 from .pilot_markers import PilotMarkerReader
 from .qr import QRReader
 from .video_monitor import VideoMonitor
@@ -35,6 +35,7 @@ class PassEvent:
     lap_count: int = 0      # 起点からの周回数（アナウンス用。Firebase の sessionLap）
     total: float = 0.0      # 起点からのトータル（秒、アナウンス用）
     session_start: float = 0.0  # 起点の通過時刻（time.time() 基準。Firebase の sessionStart）
+    sectors: tuple | None = None    # セクタータイム（S1〜S4 の秒数）。測っていない・順に通らなかったラップは None
 
 
 class ChannelWorker:
@@ -46,7 +47,8 @@ class ChannelWorker:
                  qr_cfg: dict | None = None,
                  on_pilot: Callable[[int, str, str], None] | None = None,
                  on_clear: Callable[[int, str, str], None] | None = None,
-                 appear_ms: float = 0, no_video_cfg: dict | None = None, pilot_registry=None):
+                 appear_ms: float = 0, no_video_cfg: dict | None = None, pilot_registry=None,
+                 sectors_cfg: dict | None = None):
         self.ch = ch
         self.band = band
         self.source = source            # デバイス番号、動画ファイルのパス（テスト用）、または 4 分割の1つ（app.quad.TileSource）
@@ -54,6 +56,10 @@ class ChannelWorker:
         self.capture_cfg = capture_cfg
         self.detector = detector
         self.timer = LapTimer(flicker_ms, appear_ms)
+        # セクタータイム（設定の sectors）。測るときは、スタートのゲートのマーカーだけでラップを数え、
+        # S1〜S3 のゲートの通過で区間を測る。測らないときは None（どのゲートのマーカーでもラップ）
+        gates = sector_gates(sectors_cfg)
+        self.sectors = SectorTracker(gates, flicker_ms, appear_ms) if gates else None
         # 起点（セッションの開始）の通過時刻（time.time() 基準）。起点の通過で1回だけ決め、
         # そのセッションのラップには同じ値を渡す（ラップごとに計算し直すと、秒の切り捨てで1秒ずれることがある）
         self.session_start = 0.0
@@ -111,7 +117,7 @@ class ChannelWorker:
     def set_measuring(self, on: bool):
         with self.lock:
             self.measuring = on
-            self.timer.reset()
+            self._reset_timer()
 
     def snapshot(self):
         with self.lock:
@@ -191,7 +197,11 @@ class ChannelWorker:
             det = Detection(False) if no_video else self.detector.detect(frame)
             with self.lock:
                 measuring = self.measuring
-                t_pass = self.timer.update(t, det.visible)
+                if self.sectors is None:
+                    t_pass = self.timer.update(t, det.visible)
+                else:
+                    t_pass = self.timer.update(t, self.sectors.start_key in det.gates)
+                    self.sectors.update(t, det.gates, self.timer.last_pass)
                 self._check_idle(t, t_pass is not None)
                 if t_pass is None:
                     self._check_video_lost(t)
@@ -221,6 +231,8 @@ class ChannelWorker:
         with self.lock:
             measuring = self.measuring
             t_pass = self.timer.check_timeout(t)
+            if self.sectors is not None:
+                self.sectors.check_timeout(t, self.timer.last_pass)
             self._check_idle(t, t_pass is not None)
             if self.video and not isinstance(self.source, str):     # 動画ファイルは最後まで再生しただけ
                 self.video.mark_lost(t)
@@ -229,6 +241,12 @@ class ChannelWorker:
         self._notify_clear()
         if t_pass is not None and measuring:
             self._emit(t_pass, t)
+
+    def _reset_timer(self):
+        """lock を取った状態で呼ぶ。計測の起点を消す（次の通過がスタート）。セクタータイムも数え直す。"""
+        self.timer.reset()
+        if self.sectors is not None:
+            self.sectors.reset()
 
     def _check_idle(self, t: float, passed: bool):
         """lock を取った状態で呼ぶ。ゲート通過が pilot_timeout 秒無ければ、計測の起点をリセットし
@@ -248,7 +266,7 @@ class ChannelWorker:
         if self.pilot is not None:
             log.info("ch%d: pilot name %s reverted to band %s", self.ch + 1, self.pilot, self.band)
         self._pending_clear = self.pilot or self.band
-        self.timer.reset()
+        self._reset_timer()
         self.pilot = None
 
     def _check_video_lost(self, t: float):
@@ -310,7 +328,7 @@ class ChannelWorker:
             if changed or reappeared:
                 log.info("ch%d %s: read pilot name %s from %s. The next pass will be the start",
                          self.ch + 1, self.band, name, how)
-                self.timer.reset()
+                self._reset_timer()
             self.pilot, self.active_t = name, t
             self.qr_pts, self.qr_t = pts, t
         if (changed or reappeared) and self.on_pilot:   # 見えている QR・マーカーを読み直しただけなら知らせない
@@ -324,6 +342,9 @@ class ChannelWorker:
                 return
             last = self.timer.last_pass
             lap = self.timer.on_pass(t_pass, min_lap)
+            sectors = None
+            if self.sectors is not None and lap is not None:     # minLap 以下で無視した通過では数え直さない
+                sectors = self.sectors.finish(t_pass, last)
             if last is None:            # 起点（セッションの開始）
                 self.session_start = wall
             session_start = self.session_start
@@ -336,4 +357,5 @@ class ChannelWorker:
             if self.on_ignored:
                 self.on_ignored(self.ch, self.band, short)
             return
-        self.on_lap(PassEvent(self.ch, self.band, t_pass, wall, lap, pilot_name, lap_count, total, session_start))
+        self.on_lap(PassEvent(self.ch, self.band, t_pass, wall, lap, pilot_name, lap_count, total, session_start,
+                              sectors))

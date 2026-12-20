@@ -68,6 +68,7 @@ class Lap:
     total: float        # 起点からのトータル（秒）
     wall: float         # 通過時刻（time.time()）
     void: bool = False  # ミス計測として無効にした
+    sectors: tuple | None = None    # セクタータイム（S1〜S4 の秒数）。測っていないラップは None
 
     @property
     def is_start(self) -> bool:
@@ -92,19 +93,25 @@ class LapLog:
         return laps_path(self.folder)
 
     # ---------- 記録 ----------
-    def add(self, rx: str, band: str, pilot: str, lap: float, count: int, total: float, wall: float) -> bool:
+    def add(self, rx: str, band: str, pilot: str, lap: float, count: int, total: float, wall: float,
+            sectors=None) -> bool:
         """ラップ確定（main.App.on_lap）ごとに呼ぶ。lap が 999 なら起点。
         そのパイロットのベストラップ（ファイルの全ラップの中で）を更新したら True（最初のラップも更新。lap2firebase と同じ）。"""
         with self.lock:
-            new = Lap(rx, band, pilot, round(float(lap), 2), int(count), round(float(total), 2), float(wall))
+            sec = tuple(round(float(x), 2) for x in sectors) if sectors else None
+            new = Lap(rx, band, pilot, round(float(lap), 2), int(count), round(float(total), 2), float(wall),
+                      sectors=sec)
             new_best = False
             if not new.is_start:
                 prev = rk.compute(self.laps, 0)[0]
                 b = dict(prev).get(pilot)
                 new_best = b is None or new.lap < b
             self.laps.setdefault(rx, []).append(new)
-            self._write({"wall": new.wall, "rx": rx, "band": band, "pilot": pilot, "lap": new.lap,
-                         "count": new.count, "total": new.total})
+            rec = {"wall": new.wall, "rx": rx, "band": band, "pilot": pilot, "lap": new.lap,
+                   "count": new.count, "total": new.total}
+            if sec:
+                rec["sectors"] = list(sec)
+            self._write(rec)
             self.ver += 1
             return new_best
 
@@ -132,7 +139,8 @@ class LapLog:
             return [laps[i].row() for i in range(end - 1, max(0, end - n) - 1, -1)]
 
     def ranking(self, endurance_sec: float = rk.ENDURANCE_SEC):
-        """(ベストラップの順位, 3周連続の順位, 耐久の順位, ベストラップの通過時刻, 印, 2周連続の順位)。ranking.compute を参照。"""
+        """(ベストラップの順位, 3周連続の順位, 耐久の順位, ベストラップの通過時刻, 印, 2周連続の順位,
+        セクタータイムの順位 [S1, S2, S3, S4])。ranking.compute を参照。"""
         with self.lock:
             if not self._rank or self._rank[:2] != (self.ver, endurance_sec):
                 self._rank = (self.ver, endurance_sec, rk.compute(self.laps, endurance_sec))
@@ -179,9 +187,12 @@ class LapLog:
             try:
                 rec = json.loads(line)
                 if "lap" in rec:
+                    sec = rec.get("sectors")
+                    sec = tuple(float(x) for x in sec) if isinstance(sec, list) and len(sec) == 4 else None
                     self.laps.setdefault(str(rec["rx"]), []).append(Lap(
                         str(rec["rx"]), str(rec.get("band", "")), str(rec.get("pilot", "")), float(rec["lap"]),
-                        int(rec.get("count", 0)), float(rec.get("total", 0.0)), float(rec["wall"])))
+                        int(rec.get("count", 0)), float(rec.get("total", 0.0)), float(rec["wall"]),
+                        sectors=sec))
                 elif "void" in rec:
                     lap = self._find(str(rec["rx"]), float(rec["wall"]))
                     if lap is not None:

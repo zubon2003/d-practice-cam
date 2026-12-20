@@ -42,8 +42,9 @@ CONSECUTIVE2_LAPS = 2    # もう1つの連続ラップの周回数
 def compute(laps_by_rx: dict, endurance_sec: float = ENDURANCE_SEC):
     """全ラップ（laplog.LapLog.laps: 受信器 → 古い順の Lap、起点も入る）からランキングを計算する。
 
-    (ベストラップの順位, 3周連続の順位, 耐久の順位, ベストラップの通過時刻, 印, 2周連続の順位) を返す
-    （2周連続は後から足したので最後）。
+    (ベストラップの順位, 3周連続の順位, 耐久の順位, ベストラップの通過時刻, 印, 2周連続の順位,
+    セクタータイムの順位 [S1, S2, S3, S4]) を返す（2周連続・セクターは後から足したので後ろ）。
+    セクタータイムの順位は、区間ごとのパイロットのベスト [(パイロット名, 秒)]（区間を測ったラップだけ）。
     順位はどれも [(パイロット名, 値…)]、通過時刻は パイロット名 → そのラップの wall（メイン画面で緑にする）。
     印はメイン画面の一覧で記録のラップが分かるようにするもので、{"consecutive": 3周連続の記録の3周の wall の集合,
     "consecutive2": 2周連続の記録の2周の wall の集合,
@@ -55,6 +56,7 @@ def compute(laps_by_rx: dict, endurance_sec: float = ENDURANCE_SEC):
     consecutive = {}    # パイロット名 → (3周の合計, その3周の wall)
     consecutive2 = {}   # パイロット名 → (2周の合計, その2周の wall)
     endurance = {}      # パイロット名 → (周回数, トータル, その通過の wall)
+    sector_best = [{} for _ in range(4)]    # 区間ごとに パイロット名 → 秒
     for laps in laps_by_rx.values():
         recent = None   # この受信器の、いまのセッションの直近のラップ（起点を見るまでは None）
         done = True     # このセッションの耐久を数え終えたか
@@ -69,6 +71,11 @@ def compute(laps_by_rx: dict, endurance_sec: float = ENDURANCE_SEC):
                     recent.clear()
                 broken = True
                 continue
+            if lap.sectors:
+                for k, sec in enumerate(lap.sectors[:4]):
+                    s = sector_best[k].get(lap.pilot)
+                    if s is None or sec < s:
+                        sector_best[k][lap.pilot] = sec
             b = best.get(lap.pilot)
             if b is None or (lap.lap, lap.wall) < b:
                 best[lap.pilot] = (lap.lap, lap.wall)
@@ -94,7 +101,8 @@ def compute(laps_by_rx: dict, endurance_sec: float = ENDURANCE_SEC):
     marks = {"consecutive": frozenset(w for v in consecutive.values() for w in v[1]),
              "consecutive2": frozenset(w for v in consecutive2.values() for w in v[1]),
              "endurance": frozenset(v[2] for v in endurance.values())}
-    return best_rows, cons_rows, end_rows, {p: v[1] for p, v in best.items()}, marks, cons2_rows
+    sector_rows = [sorted(d.items(), key=lambda r: (r[1], r[0])) for d in sector_best]
+    return best_rows, cons_rows, end_rows, {p: v[1] for p, v in best.items()}, marks, cons2_rows, sector_rows
 
 
 # ---------- 描画 ----------
@@ -233,4 +241,24 @@ def render_ranking(best, consecutive, endurance, endurance_sec: float = ENDURANC
         img[ys[r]:ys[r + 1], xs[c]:xs[c + 1]] = cell
     cv2.line(img, (xs[1], top), (xs[1], height), theme().line, 2)
     cv2.line(img, (0, ys[1]), (width, ys[1]), theme().line, 2)
+    return img
+
+
+SECTOR_ROWS = 5         # メイン画面の一番下のセクタータイムの段に出す行数（入りきらない人はページを切り替える）
+SECTOR_STRIP_H = TITLE_H + HEAD_H + SECTOR_ROWS * ROW_H
+
+
+def render_sectors(sector_rows, width: int, height: int = SECTOR_STRIP_H, page: int = 0) -> np.ndarray:
+    """メイン画面の一番下に出す、セクタータイム S1〜S4 の順位表（横に4つ）。sector_rows は compute の最後。"""
+    t = theme()
+    img = np.full((height, width, 3), t.tile, np.uint8)
+    xs = [width * k // 4 for k in range(5)]
+    for k in range(4):
+        rows = sector_rows[k] if k < len(sector_rows) else []
+        cell = np.full((height, xs[k + 1] - xs[k], 3), t.tile, np.uint8)
+        _time_table(cell, cell.shape[1], 0, height, f"S{k + 1}", "Time[s]", rows, t.good, page)
+        img[:, xs[k]:xs[k + 1]] = cell
+    for x in xs[1:4]:
+        cv2.line(img, (x, 0), (x, height), t.line, 2)
+    cv2.line(img, (0, 0), (width, 0), t.line, 2)
     return img

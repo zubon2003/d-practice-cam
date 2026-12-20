@@ -86,6 +86,13 @@ JA = {
     "Ranking page interval when not all pilots fit (s; 0 = top only)":
         "ランキングに入りきらないとき、次の人たちに切り替える秒数（0 = 上位だけ）",
     "Ranking page interval must be 0 or more": "ランキングを切り替える秒数は 0 以上にしてください",
+    "Measure sector times (S1-S4)": "セクタータイム（S1〜S4）を測る",
+    "{gate} gate marker": "{gate} のゲートのマーカー",
+    "* When on, laps are counted only at the start gate, and the marker type in General is not used.\n"
+    "  S1 = start to S1, S2 = S1 to S2, S3 = S2 to S3, S4 = S3 to start. Each gate needs a different marker.":
+        "※ オンにすると、ラップはスタートのゲートだけで数え、「全般」のマーカーの種類は使いません。\n"
+        "  S1 = スタート→S1、S2 = S1→S2、S3 = S2→S3、S4 = S3→スタート。ゲートごとに別のマーカーにしてください",
+    "Use a different marker for each sector gate": "セクターのゲートには、それぞれ別のマーカーを選んでください",
     "Show a camera in the ranking window": "ランキングのウィンドウにカメラを出す",
     "Camera (UVC device)": "カメラ（UVC デバイス）",
     "Lighten composite (keep the light trails of the drones)": "比較明合成（機体の光の軌跡を残す）",

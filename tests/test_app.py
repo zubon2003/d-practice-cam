@@ -1091,6 +1091,128 @@ def test_no_video_channel():
     assert sum(1 for c in calls if any(c is s for s in snows)) < 50
 
 
+def test_sector_times():
+    """セクタータイム: スタート→S1→S2→S3→スタートと通ると S1〜S4、順を飛ばしたラップは区間なし。
+    ゲートのマーカーの見分け・記録のファイル・順位・画面の一番下の段・設定画面の反映。"""
+    from app import laplog, ui
+    from app import ranking as rk
+    from app.capture import ChannelWorker
+    from app.laptimer import Detection, SectorDetector, SectorTracker, sector_gates
+    from app.settings_dialog import apply_sectors
+
+    # 設定: オフ・同じマーカーの重複・知らない値なら測らない
+    assert sector_gates(None) is None and sector_gates({"enabled": False, "gates": ["fgm", "1", "2", "3"]}) is None
+    assert sector_gates({"enabled": True, "gates": ["fgm", "1", "1", "3"]}) is None
+    assert sector_gates({"enabled": True, "gates": ["fgm", "1", "2", "9"]}) is None
+    assert sector_gates({"enabled": True, "gates": ["FGM", 0, "2", "4"]}) == ["fgm", "0", "2", "4"]
+    assert type(make_detector({}, {"enabled": True, "gates": ["0", "1", "2", "3"]})) is SectorDetector
+    assert type(make_detector({"marker_type": "aruco"}, {"enabled": False})) is MarkerDetector
+
+    # マーカーの見分け: ArUco はその ID のゲート、FGM は "fgm"。ゲートに選んでいない ID は見ない
+    det = SectorDetector({}, ["fgm", "1", "2", "3"])
+    assert det.detect(frame_with_markers((1, 4))).gates == frozenset({"1"})
+    assert det.detect(frame_with_fgm()).gates == frozenset({"fgm"})
+    assert not det.detect(frame_with_markers((0, 4))).visible
+
+    # 区間の計算（ゲートの通過は見えて→消えて flicker 秒で決まる）
+    st = SectorTracker(["fgm", "1", "2", "3"], 100)
+
+    def seen(key, t0, t1, start):
+        for t in np.arange(t0, t1, 0.02):
+            st.update(float(t), {key}, start)
+        for t in np.arange(t1, t1 + 0.2, 0.02):
+            st.update(float(t), set(), start)
+
+    seen("1", 1.0, 1.2, 0.0)
+    seen("2", 2.0, 2.2, 0.0)
+    seen("2", 2.4, 2.5, 0.0)            # 同じゲートをもう一度: 最初の通過のまま
+    seen("3", 3.0, 3.2, 0.0)
+    s = st.finish(4.0, 0.0)
+    assert s is not None and [round(x, 1) for x in s] == [1.2, 1.0, 1.0, 0.8], s
+    assert abs(sum(s) - 4.0) < 0.05
+    seen("1", 5.0, 5.2, 4.0)
+    seen("3", 6.0, 6.2, 4.0)            # S2 を飛ばした
+    assert st.finish(7.0, 4.0) is None
+    seen("2", 8.0, 8.2, 7.0)            # S1 より先に S2
+    seen("1", 8.5, 8.7, 7.0)
+    assert st.finish(9.0, 7.0) is None and st.next == 0
+
+    # ChannelWorker: スタートのゲートだけでラップを数え、区間を PassEvent に入れる
+    plan = [("", 0.2), ("fgm", 0.2), ("", 0.4), ("1", 0.2), ("", 0.4), ("2", 0.2), ("", 0.4), ("3", 0.2),
+            ("", 0.4), ("fgm", 0.2), ("", 0.4), ("1", 0.2), ("", 0.4), ("3", 0.2), ("", 0.4), ("fgm", 0.2)]
+    ends = np.cumsum([d for _, d in plan])
+    frames = {k: np.full((48, 64, 3), 10 * i, np.uint8) for i, k in enumerate(("", "fgm", "1", "2", "3"))}
+
+    class Det:
+        def detect(self, frame):
+            key = [k for k, f in frames.items() if f is frame][0]
+            return Detection(bool(key), [], [], frozenset({key} if key else ()))
+
+    class Cap:
+        def isOpened(self):
+            return True
+
+        def read(self):
+            time.sleep(1 / 50)
+            now = time.monotonic()
+            self.t0 = getattr(self, "t0", now)
+            k = int(np.searchsorted(ends, now - self.t0, side="right"))
+            return True, frames[plan[k][0] if k < len(plan) else ""]
+
+        def release(self):
+            pass
+
+    events = []
+    w = ChannelWorker(0, "F1", 0, None, {}, Det(), 100, events.append, lambda: 0.5, qr_cfg={"enabled": False},
+                      sectors_cfg={"enabled": True, "gates": ["fgm", "1", "2", "3"]})
+    w._open = Cap
+    w.set_measuring(True)
+    w.start()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and len(events) < 3:
+        time.sleep(0.05)
+    w.stop()
+    assert [e.lap == 999.0 for e in events] == [True, False, False], [e.lap for e in events]
+    assert events[0].sectors is None and events[2].sectors is None, events      # 3 周目は S2 を飛ばした
+    s = events[1].sectors
+    assert s is not None and all(abs(x - 0.6) < LAP_TOL for x in s), s
+    assert abs(sum(s) - events[1].lap) < 0.05, (s, events[1].lap)
+
+    # 記録のファイルに残り、区間ごとのベストで順位を付ける（無効にしたラップは数えない）
+    with tempfile.TemporaryDirectory() as folder:
+        r = laplog.LapLog(folder)
+        r.add("rx", "F1", "A", 999, 0, 0, 100.0)
+        r.add("rx", "F1", "A", 10.0, 1, 10.0, 110.0, (2.0, 3.0, 2.5, 2.5))
+        r.add("rx", "F1", "A", 9.0, 2, 19.0, 119.0, (1.5, 3.5, 2.0, 2.0))
+        r.add("rx", "F1", "A", 8.0, 3, 27.0, 127.0)                         # 区間なし
+        r.add("rx2", "F2", "B", 999, 0, 0, 100.0)
+        r.add("rx2", "F2", "B", 9.5, 1, 9.5, 109.5, (1.8, 2.9, 2.4, 2.4))
+        r.add("rx2", "F2", "B", 7.0, 2, 16.5, 116.5, (1.0, 1.0, 1.0, 4.0))
+        r.toggle_void("rx2", 116.5)
+        want = [[("A", 1.5), ("B", 1.8)], [("B", 2.9), ("A", 3.0)], [("A", 2.0), ("B", 2.4)],
+                [("A", 2.0), ("B", 2.4)]]
+        assert r.ranking(90)[6] == want, r.ranking(90)[6]
+        assert laplog.LapLog(folder).ranking(90)[6] == want                 # 起動し直しても残る
+        assert laplog.LapLog(folder).laps["rx"][3].sectors is None
+
+    # 画面: 測るときだけ一番下に段を空け、ラップの一覧をその分低くする
+    old_view = ui.view()
+    ui.set_view(1440, 1080, 4)
+    full = ui.list_rects(4)[0][3]
+    ui.set_view(1440, 1080, 4, rk.SECTOR_STRIP_H)
+    assert ui.list_rects(4)[0][3] == full - rk.SECTOR_STRIP_H
+    ui._view = old_view                 # ほかのテストは既定の大きさで見る
+    img = rk.render_sectors(want, 1440)
+    assert img.shape == (rk.SECTOR_STRIP_H, 1440, 3)
+
+    # 設定画面の反映: 変わったときだけ True（受信器を開き直す）
+    cfg = Config(os.path.join(tempfile.gettempdir(), "sector_cfg_unused.yaml"))
+    cfg.data = {"sectors": {"enabled": False, "gates": ["fgm", "1", "2", "3"]}}
+    assert not apply_sectors(cfg, {"enabled": False, "gates": ["fgm", "1", "2", "3"]})
+    assert apply_sectors(cfg, {"enabled": True, "gates": ["0", "1", "2", "3"]})
+    assert cfg.data["sectors"] == {"enabled": True, "gates": ["0", "1", "2", "3"]}
+
+
 def test_laprf_packets():
     """LapRF のパケット。CRC と形式は、実機の DESCRIPTOR の返事と同じになる。"""
     from app import laprf as lr
@@ -1433,7 +1555,7 @@ def test_error_sound():
     # 取り込み側は、前に数えた通過からのラップを知らせる
     w = types.SimpleNamespace(lock=threading.Lock(), measuring=True, timer=LapTimer(), min_lap_fn=lambda: 5.0,
                               pilot=None, band="F1", ch=0, on_ignored=lambda *a: ignored.append(a),
-                              on_lap=laps.append)
+                              on_lap=laps.append, sectors=None)
     for t in (10.0, 11.5, 14.25, 20.0):
         ChannelWorker._emit(w, t, t)
     assert ignored == [(0, "F1", 1.5), (0, "F1", 4.25)], ignored

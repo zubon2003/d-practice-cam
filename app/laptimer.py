@@ -23,6 +23,7 @@ class Detection:
     visible: bool                 # 有効なマーカーが見えているか
     corners: list = field(default_factory=list)   # 描画用（有効なマーカーの四隅）
     ids: list = field(default_factory=list)
+    gates: frozenset = frozenset()  # セクタータイムのとき、見えているゲートのマーカー（"fgm" / "0"〜"4"）
 
 
 class MarkerDetector:
@@ -65,8 +66,63 @@ class MarkerDetector:
         return Detection(len(ok_ids) >= self.min_markers, ok_corners, ok_ids)
 
 
-def make_detector(cfg: dict):
-    """設定の `aruco.marker_type` で検出器を選ぶ（aruco / fgm）。"""
+def _fgm_detector(cfg: dict) -> FgmDetector:
+    return FgmDetector(cfg.get("fgm_line_step", 4), cfg.get("fgm_min_lines", 3),
+                       cfg.get("fgm_min_size_pct", FGM_MIN_SIZE_PCT), cfg.get("fgm_tol", FGM_TOL))
+
+
+# ---- セクタータイム ----
+# スタート・S1・S2・S3 のゲートに使えるマーカー（FGM か ArUco の ID 0〜4）。設定の sectors.gates の値
+GATE_CHOICES = ("fgm", "0", "1", "2", "3", "4")
+SECTOR_NAMES = ("Start", "S1", "S2", "S3")
+
+
+def sector_gates(cfg: dict | None) -> list[str] | None:
+    """設定の sectors（enabled, gates: [スタート, S1, S2, S3]）から、使うときだけゲートのマーカーの並びを返す。
+    オフ・おかしい値（同じマーカーを2つのゲートに使っているなど）なら None（いつも通りラップだけ測る）。"""
+    if not cfg or not cfg.get("enabled"):
+        return None
+    gates = [str(g).strip().lower() for g in (cfg.get("gates") or [])]
+    if len(gates) != 4 or any(g not in GATE_CHOICES for g in gates) or len(set(gates)) != 4:
+        return None
+    return gates
+
+
+class SectorDetector:
+    """セクタータイム用: スタート・S1・S2・S3 のどのゲートのマーカーが見えているかを返す。
+    FGM を使うゲートがあれば FGM を、ArUco を使うゲートがあればその ID だけを探す。
+    Detection.gates に見えているマーカー（"fgm" / "0"〜"4"）が入る。"""
+
+    def __init__(self, cfg: dict, gates: list[str]):
+        self.gates = list(gates)
+        self.fgm = _fgm_detector(cfg) if "fgm" in gates else None
+        ids = [int(g) for g in gates if g != "fgm"]
+        # 1つのゲートに ArUco が1枚でも見えれば、そのゲート（min_markers は使わない）
+        self.aruco = MarkerDetector(cfg.get("dictionary", "DICT_4X4_50"), ids, cfg.get("min_size_pct", 5), 1) \
+            if ids else None
+
+    def detect(self, frame: np.ndarray) -> Detection:
+        seen, corners, ids = set(), [], []
+        if self.fgm is not None:
+            d = self.fgm.detect(frame)
+            if d.visible:
+                seen.add("fgm")
+            corners += list(d.corners)
+            ids += list(d.ids)
+        if self.aruco is not None:
+            d = self.aruco.detect(frame)
+            seen.update(str(i) for i in d.ids)
+            corners += list(d.corners)
+            ids += list(d.ids)
+        return Detection(bool(seen), corners, ids, frozenset(seen))
+
+
+def make_detector(cfg: dict, sectors: dict | None = None):
+    """設定の `aruco.marker_type` で検出器を選ぶ（aruco / fgm）。
+    セクタータイムを測るとき（sectors）は、ゲートごとのマーカーを見分ける SectorDetector。"""
+    gates = sector_gates(sectors)
+    if gates:
+        return SectorDetector(cfg, gates)
     kind = cfg.get("marker_type", "fgm")
     if kind == "fgm":
         return FgmDetector(cfg.get("fgm_line_step", 4), cfg.get("fgm_min_lines", 3),
@@ -153,3 +209,61 @@ class LapTimer:
         if self.start_pass is None:
             return 0.0
         return math.floor((t_pass - self.start_pass) * 100) / 100
+
+
+class SectorTracker:
+    """1ch 分のセクタータイム。S1・S2・S3 のゲートの通過を LapTimer と同じ方法（見えて→消えて flicker 秒）で決め、
+    スタート → S1 → S2 → S3 → スタート の順に全部通ったラップだけ、4つの区間の秒数を出す。
+    S1 = スタート→S1、S2 = S1→S2、S3 = S2→S3、S4 = S3→スタート（次のラップの起点）。
+    順番を飛ばした（ゲートの見落としなど）ラップは区間を出さない（ラップはいつも通り数える）。
+    同じゲートを続けて通った（見え隠れ）ときは最初の通過のまま。ラップの起点・確定は ChannelWorker が知らせる。"""
+
+    def __init__(self, gates: list[str], flicker_ms: float = 200, appear_ms: float = 0):
+        self.start_key = gates[0]
+        self.split_keys = list(gates[1:4])
+        self.timers = [LapTimer(flicker_ms, appear_ms) for _ in self.split_keys]
+        self.reset()
+
+    def reset(self) -> None:
+        """計測をやめた・クリアしたとき。ゲートの見え方も忘れる。"""
+        for tm in self.timers:
+            tm.reset()
+        self.new_lap()
+
+    def new_lap(self) -> None:
+        """ラップの起点（スタートの通過）から数え直す。"""
+        self.next = 0                   # 次に通るはずの S の番号（0〜2、3 なら S3 まで通った）。-1 ならこのラップは無効
+        self.times = [None] * len(self.split_keys)
+
+    def update(self, t: float, gates_visible, lap_start: float | None) -> None:
+        """フレームごとに呼ぶ。gates_visible は見えているマーカー、lap_start はいまのラップの起点（無ければ None）。"""
+        for k, (key, tm) in enumerate(zip(self.split_keys, self.timers)):
+            tp = tm.update(t, key in gates_visible)
+            if tp is not None:
+                self._split(k, tp, lap_start)
+
+    def check_timeout(self, t: float, lap_start: float | None) -> None:
+        for k, tm in enumerate(self.timers):
+            tp = tm.check_timeout(t)
+            if tp is not None:
+                self._split(k, tp, lap_start)
+
+    def _split(self, k: int, tp: float, lap_start: float | None) -> None:
+        if lap_start is None or self.next < 0 or tp <= lap_start or k < self.next:
+            return                      # 起点の前・無効にしたラップ・もう通ったゲート
+        prev = self.times[k - 1] if k > 0 else lap_start
+        if k == self.next and tp > prev:
+            self.times[k] = tp
+            self.next += 1
+        else:
+            self.next = -1              # 順番を飛ばした: このラップの区間は出さない
+
+    def finish(self, t_pass: float, lap_start: float | None):
+        """スタートを通ってラップが決まったときに呼ぶ。全部の S を順に通っていれば4つの区間の秒数
+        （10ms 未満切り捨て）、そうでなければ None。次のラップを数え始める。"""
+        out = None
+        if lap_start is not None and self.next == len(self.split_keys) and t_pass > self.times[-1]:
+            pts = [lap_start] + self.times + [t_pass]
+            out = tuple(math.floor((b - a) * 100) / 100 for a, b in zip(pts, pts[1:]))
+        self.new_lap()
+        return out

@@ -197,19 +197,22 @@ class View:
     h: int = CANVAS_H
     scale: float = 1.0      # 上の段の拡大率
     x0: int = 0             # 上の段の左端（ウィンドウが横長すぎるときは中央に寄せる）
+    bottom: int = 0         # 一番下に空けておく高さ（セクタータイムの段。App が描く）。0 なら一覧が一番下まで
 
 
 _view = View()
 
 
-def set_view(w: int, h: int, n: int) -> View:
+def set_view(w: int, h: int, n: int, bottom: int = 0) -> View:
     """ウィンドウの大きさ（画素）に合わせて配置を決める。上の段は幅いっぱいに拡大し、
-    タイムの一覧が MIN_LIST_ROWS 行より少なくなるほど低いウィンドウでは、上の段を縮めて中央に置く。"""
+    タイムの一覧が MIN_LIST_ROWS 行より少なくなるほど低いウィンドウでは、上の段を縮めて中央に置く。
+    bottom は一番下に空けておく高さ（セクタータイムの段）。一覧はその上までになる。"""
     global _view
     w, h = max(320, int(w)), max(240, int(h))
+    bottom = max(0, min(int(bottom), h // 2))
     top = BAR_H + _video_h(n)
-    scale = min(w / CANVAS_W, max(0.1, (h - 8 - MIN_LIST_ROWS * LIST_ROW_H) / top))
-    _view = View(w, h, scale, (w - round(CANVAS_W * scale)) // 2)
+    scale = min(w / CANVAS_W, max(0.1, (h - bottom - 8 - MIN_LIST_ROWS * LIST_ROW_H) / top))
+    _view = View(w, h, scale, (w - round(CANVAS_W * scale)) // 2, bottom)
     return _view
 
 
@@ -246,7 +249,7 @@ def view_tile_rects(n: int):
 def list_rects(n: int):
     """ウィンドウでの各列の映像の下（タイムの一覧）の位置 (x, y, w, h)。"""
     y = _top_h(n)
-    return [(x, y, w, _view.h - y) for x, w in _col_x(n)]
+    return [(x, y, w, max(0, _view.h - _view.bottom - y)) for x, w in _col_x(n)]
 
 
 def list_visible_rows(n: int) -> int:

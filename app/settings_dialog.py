@@ -6,6 +6,7 @@ Firebase は隠し機能なので、firebase.yaml があるときだけルート
 from __future__ import annotations
 
 from .config import DEFAULT_TRACK_SETTING, validate_root
+from .laptimer import GATE_CHOICES, SECTOR_NAMES
 from .i18n import tr
 
 # コース設定の項目: (キー, 表示名, 型)
@@ -509,6 +510,32 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
         tvars[key] = (v, typ, cur)
     ttk.Label(t, text=tr("Saving writes to config.yaml and today's !trackSetting (Firebase)")
               if has_fb else tr("Saving writes to config.yaml"), foreground="#666").grid(row=len(TRACK_FIELDS), column=0, columnspan=2, sticky="w", pady=(8, 0))
+    # セクタータイム: スタート・S1・S2・S3 のゲートのマーカー（FGM / ArUco 0〜4）
+    sc = config.data.get("sectors") or {}
+    row0 = len(TRACK_FIELDS) + 1
+    ttk.Separator(t).grid(row=row0, column=0, columnspan=2, sticky="we", pady=(12, 6))
+    svars = {"enabled": tk.BooleanVar(value=bool(sc.get("enabled", False)))}
+    ttk.Label(t, text=tr("Measure sector times (S1-S4)")).grid(row=row0 + 1, column=0, sticky="w", pady=2)
+    ttk.Checkbutton(t, variable=svars["enabled"]).grid(row=row0 + 1, column=1, sticky="w", pady=2)
+    gate_labels = [("FGM" if g == "fgm" else f"ArUco {g}", g) for g in GATE_CHOICES]
+    default_gates = ["fgm", "1", "2", "3"]
+    saved = list(sc.get("gates") or [])[:4]
+    cur_gates = saved + default_gates[len(saved):]
+    for k, name in enumerate(SECTOR_NAMES):
+        ttk.Label(t, text=tr("{gate} gate marker", gate=name)).grid(row=row0 + 2 + k, column=0, sticky="w", pady=2)
+        cur = str(cur_gates[k]).lower()
+        v = tk.StringVar(value=dict((g, lab) for lab, g in gate_labels).get(cur, "FGM"))
+        ttk.Combobox(t, textvariable=v, values=[lab for lab, _ in gate_labels], state="readonly", width=12) \
+            .grid(row=row0 + 2 + k, column=1, sticky="w", pady=2)
+        svars[k] = v
+    ttk.Label(t, text=tr("* When on, laps are counted only at the start gate, and the marker type in General is not used.\n"
+                         "  S1 = start to S1, S2 = S1 to S2, S3 = S2 to S3, S4 = S3 to start. Each gate needs a different marker."),
+              foreground="#666").grid(row=row0 + 6, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+    def sector_values() -> dict:
+        lab2g = {lab: g for lab, g in gate_labels}
+        return {"enabled": bool(svars["enabled"].get()),
+                "gates": [lab2g.get(svars[k].get(), "fgm") for k in range(len(SECTOR_NAMES))]}
 
     # ---------- ランキングのカメラ ----------
     # ランキングのウィンドウの上に出す2台目のカメラ。比較明合成で機体の光の軌跡を残せる（app/rank_camera.py）
@@ -702,10 +729,13 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
                     changes[key] = new
             if bool(total_var.get()) != total_cur:
                 changes[TOTAL_ANNOUNCE] = bool(total_var.get())
+            sectors = sector_values()
+            if sectors["enabled"] and len(set(sectors["gates"])) != len(sectors["gates"]):
+                raise ValueError(tr("Use a different marker for each sector gate"))
         except ValueError as e:
             messagebox.showerror(tr("Input error"), f"{tr('Please check the values.')}\n{e}", parent=root_win)
             return
-        result["value"] = {"general": general, "qr_speech": qr_speech, "track": changes}
+        result["value"] = {"general": general, "qr_speech": qr_speech, "track": changes, "sectors": sectors}
         root_win.destroy()
 
     btns = ttk.Frame(root_win, padding=(8, 0, 8, 8))
@@ -781,6 +811,18 @@ def pilot_wav_names(pilot_dir: str) -> list:
         return []
     return sorted((fn[:-4] for fn in os.listdir(pilot_dir)
                    if fn.lower().endswith(".wav") and not fn.lower().endswith(".tmp.wav")), key=str.lower)
+
+
+def apply_sectors(config, sectors: dict | None) -> bool:
+    """コースの設定のセクタータイムを config に反映する。変わったら True（受信器を開き直すと反映する）。"""
+    if not sectors:
+        return False
+    cur = config.data.setdefault("sectors", {})
+    new = {"enabled": bool(sectors.get("enabled")), "gates": [str(g) for g in sectors.get("gates") or []]}
+    if {"enabled": bool(cur.get("enabled")), "gates": [str(g) for g in cur.get("gates") or []]} == new:
+        return False
+    cur.update(new)
+    return True
 
 
 def apply_qr_speech(config, qr_speech: dict) -> bool:

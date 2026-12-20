@@ -30,7 +30,7 @@ if FIREBASE_BUILT:
 else:       # 公開用の Firebase なしの exe。送信のコード（app/firebase_sync.py）と firebase-admin は入っていない
     from app.localsync import LocalSync as FirebaseSync
 from app.laprf import DEFAULT_PORT as LAPRF_PORT, LapRFServer
-from app.laptimer import make_detector
+from app.laptimer import make_detector, sector_gates
 from app import ranking as rk
 from app import laplog as laplog_mod
 from app.i18n import set_language
@@ -204,11 +204,12 @@ class App:
                 self.message = None if found else \
                     f"No receiver found (device names: {', '.join(self.config.receiver.get('device_names', []))})"
         for ch, (src, backend, name, path) in enumerate(sources):
-            det = make_detector(aru)
+            det = make_detector(aru, self.config.sectors)
             w = ChannelWorker(ch, self.config.band_for_receiver(ch, path), src, backend,
                               self.config.capture, det, flicker, self.on_lap, self.fb.min_lap,
                               name, path, self.on_ignored, self.config.qr, self.on_pilot, self.on_clear,
-                              aru.get("appear_ms", 30), self.config.data.get("no_video"), self.pilots)
+                              aru.get("appear_ms", 30), self.config.data.get("no_video"), self.pilots,
+                              self.config.sectors)
             if (path or str(src)) in pilots:
                 w.restore_pilot(*pilots[path or str(src)])
             w.start()
@@ -347,13 +348,15 @@ class App:
     # ---------- 計測 ----------
     def on_lap(self, ev: PassEvent):
         label = "START" if ev.lap >= 999 else f"{ev.lap:.2f}s"
-        log.info("LAP %s %s %s%s", ev.band, ev.pilot_name, label,
-                 f" (lap {ev.lap_count}, total {ev.total:.2f}s)" if ev.lap < 999 else "")
+        log.info("LAP %s %s %s%s%s", ev.band, ev.pilot_name, label,
+                 f" (lap {ev.lap_count}, total {ev.total:.2f}s)" if ev.lap < 999 else "",
+                 " sectors " + " / ".join(f"{s:.2f}" for s in ev.sectors) if ev.sectors else "")
         # ラップのファイルに書き、ベストラップを更新したかを音とアナウンスに使う
         workers = self.workers
         key = self.rx_key(workers[ev.ch]) if ev.ch < len(workers) else f"ch{ev.ch + 1}"
         with self.ch_laps_lock:
-            new_best = self.laplog.add(key, ev.band, ev.pilot_name, ev.lap, ev.lap_count, ev.total, ev.wall)
+            new_best = self.laplog.add(key, ev.band, ev.pilot_name, ev.lap, ev.lap_count, ev.total, ev.wall,
+                                       ev.sectors)
             if self.ch_scroll.get(key, 0) > 0:     # 古い所を見ている間は、新しい行が来ても表示をずらさない
                 self.ch_scroll[key] += 1
         self.sound.play("best" if new_best else "lap")      # 最初の通過（起点）でも lap 音を鳴らす
@@ -458,7 +461,7 @@ class App:
 
     # ---------- 設定 ----------
     def open_settings(self):
-        from app.settings_dialog import apply_general, apply_qr_speech, open_settings
+        from app.settings_dialog import apply_general, apply_qr_speech, apply_sectors, open_settings
         from app.sound import list_voices
         for w in self.workers:      # いま表示中のバンドを設定画面の初期値にする
             self.config.set_band(w.ch, w.band)
@@ -475,6 +478,7 @@ class App:
             return
         changed = apply_general(self.config, res["general"])
         qr_changed = apply_qr_speech(self.config, res["qr_speech"])
+        sectors_changed = apply_sectors(self.config, res.get("sectors"))
         for w in self.workers:      # 設定画面で変えたバンドを、いまの受信器に結びつけて保存
             band = self.config.band_for(w.ch)
             self.config.set_band(w.ch, band, w.path)
@@ -495,7 +499,7 @@ class App:
             self.start_rank_camera()
         if changed.get("layout") and not self.fullscreen:     # ランキングの出し方を変えたら、ウィンドウの大きさも合わせる
             cv2.resizeWindow(WIN, *((COMBINED_W, COMBINED_H) if self.ranking_in_main() else (ui.CANVAS_W, ui.CANVAS_H)))
-        if changed["receivers"] or changed["aruco"] or qr_changed or changed.get("rank_camera_device"):
+        if changed["receivers"] or changed["aruco"] or qr_changed or sectors_changed or changed.get("rank_camera_device"):
             self.scan()             # QR の設定は受信器を開き直すと反映（パイロット名は引き継ぐ）
 
     def toggle_theme(self):
@@ -567,6 +571,10 @@ class App:
         rk.draw_camera(img, rk.camera_rect(w, h, column), frame, cam.label() if cam else "",
                        self.rank_camera_msg or "NO SIGNAL")
         return img
+
+    def sectors_on(self) -> bool:
+        """セクタータイムを測っているか（コースの設定。オフならいつも通りの画面）。"""
+        return sector_gates(self.config.sectors) is not None
 
     def ranking_page(self) -> int:
         """ランキングの表に入りきらないとき、いま出すページの番号（display.ranking_page_sec 秒ごとに1つ進む）。
@@ -657,12 +665,16 @@ class App:
                     self.win_size = (win_w, win_h)
                     # ランキングをメイン画面に出すときは、右の列をランキングにし、残りの幅でメイン画面を描く
                     col_w = self.rank_column_w(win_w)
-                    ui.set_view(win_w - col_w, win_h, len(self.workers))
+                    # セクタータイムを測るときは、ラップの一覧を低くして、一番下に S1〜S4 の順位表を出す
+                    strip_h = rk.SECTOR_STRIP_H if self.sectors_on() and self.workers else 0
+                    ui.set_view(win_w - col_w, win_h, len(self.workers), strip_h)
                     rank = self.laplog.ranking(self.endurance_sec())
                     img = ui.render(self.workers, self.measuring, self.started_at, self.fb.status,
                                     self.fb.pending, self.config.firebase["root"], self.message, self.fb.local,
                                     pacer.low_fps if pacer.low else None, self.lap_lists(),
                                     rank[3], VERSION, rank[4])
+                    if strip_h and img.shape[0] > strip_h:
+                        img[-strip_h:] = rk.render_sectors(rank[6], img.shape[1], strip_h, self.ranking_page())
                     if col_w:
                         col = self.ranking_image(self.rank_column_state, col_w, img.shape[0], True)
                         img = np.hstack([img, col])

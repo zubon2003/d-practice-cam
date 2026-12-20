@@ -90,6 +90,12 @@ DEFAULT_CONFIG = {
         "appear_ms": 30,       # この時間続けて見えたら「見えた」とする（誤検出対策。30fps で1フレーム分）。0 ですぐ
         "flicker_ms": 200,     # マーカー消失後、通過を確定するまでの待ち時間
     },
+    # セクタータイム。スタート・S1・S2・S3 のゲートのマーカー（fgm / ArUco の ID "0"〜"4"。別々のもの）。
+    # 測るときはスタートのゲートだけでラップを数え、メイン画面の一番下に S1〜S4 の順位を出す
+    "sectors": {
+        "enabled": False,
+        "gates": ["fgm", "1", "2", "3"],
+    },
     # ドローン起動時に映像へ出る QR コードをパイロット名として読む（ArUco とは別スレッド）
     "qr": {
         "enabled": True,
@@ -320,6 +326,10 @@ class Config:
     @property
     def aruco(self) -> dict:
         return self.data["aruco"]
+
+    @property
+    def sectors(self) -> dict:
+        return self.data.setdefault("sectors", {})
 
     @property
     def qr(self) -> dict:
