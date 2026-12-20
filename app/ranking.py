@@ -121,9 +121,10 @@ def laps_time_str(laps: int, total: float) -> str:
     return f"{laps}/{m}:{cs // 100:02d}.{cs % 100:02d}"
 
 
-def _table(img, width, y_top, y_end, title, heads, rows, title_color=None):
+def _table(img, width, y_top, y_end, title, heads, rows, title_color=None, page: int = 0):
     """y_top〜y_end に1つの表を描く。heads は [(見出し, x, 右寄せか)]。rows は [[文字列…]]（heads と同じ並び）。
-    title_color は表の名前の色（メイン画面の一覧で、その記録のラップに付ける印と同じ色）。"""
+    title_color は表の名前の色（メイン画面の一覧で、その記録のラップに付ける印と同じ色）。
+    入りきらないときは page 番目のページ（入る行数ずつ。最後まで行ったら最初に戻る）を出し、右上に「2/3」と出す。"""
     t = theme()
     row_thick = 1 if t.name == "dark" else 2     # 明るい配色では日光の下でも読めるよう太字
     img[y_top:y_top + TITLE_H + HEAD_H] = t.panel
@@ -133,6 +134,11 @@ def _table(img, width, y_top, y_end, title, heads, rows, title_color=None):
     top = y_top + TITLE_H + HEAD_H
     cv2.line(img, (0, top - 1), (width, top - 1), t.line, 2)
     n = max(0, (y_end - top) // ROW_H)
+    pages = max(1, -(-len(rows) // n)) if n else 1
+    if pages > 1:
+        p = page % pages
+        rows = rows[p * n:(p + 1) * n]
+        _put(img, f"{p + 1}/{pages}", width - 14, y_top + TITLE_H - 11, t.sub, 1, True)
     for i, r in enumerate(rows[:n]):
         y0 = top + i * ROW_H
         if i % 2 == 0:
@@ -145,11 +151,11 @@ def _table(img, width, y_top, y_end, title, heads, rows, title_color=None):
         _put(img, "No record yet", 10, top + ROW_H // 2 + 7, t.sub)
 
 
-def _time_table(img, width, y_top, y_end, title, head, rows, title_color=None):
+def _time_table(img, width, y_top, y_end, title, head, rows, title_color=None, page: int = 0):
     """パイロットと秒数の順位表（ベストラップ、2周連続、3周連続）。"""
     pw = width - 46 - 110                      # パイロット名に使える幅
     _table(img, width, y_top, y_end, title, [("#", 30, True), ("Pilot", 46, False), (head, width - 14, True)],
-           [[str(i + 1), _fit(p, pw), f"{t:.2f}"] for i, (p, t) in enumerate(rows)], title_color)
+           [[str(i + 1), _fit(p, pw), f"{t:.2f}"] for i, (p, t) in enumerate(rows)], title_color, page)
 
 
 def camera_rect(width: int, height: int, column: bool = False) -> tuple[int, int, int, int]:
@@ -178,7 +184,7 @@ def draw_camera(img, rect, frame, text: str = "", no_signal_text: str = "NO SIGN
     cv2.line(img, (x, y + h - 1), (x + w, y + h - 1), t.line, 2)
 
 
-def _tables(best, consecutive, endurance, endurance_sec, consecutive2):
+def _tables(best, consecutive, endurance, endurance_sec, consecutive2, page: int = 0):
     """表の描き方 [(描く関数(img, width, y_top, y_end))]。上（左上）から BEST LAP、2周連続、3周連続、耐久。"""
     t = theme()
 
@@ -187,25 +193,26 @@ def _tables(best, consecutive, endurance, endurance_sec, consecutive2):
         _table(img, width, y0, y1, f"MOST LAPS IN {endurance_sec:g}s",
                [("#", 30, True), ("Pilot", 46, False), ("Laps/Time", width - 14, True)],
                [[str(i + 1), _fit(p, pw), laps_time_str(n, tt)] for i, (p, n, tt) in enumerate(endurance)],
-               t.mark90)
+               t.mark90, page)
 
     # 表の名前は、メイン画面の一覧でその記録のラップに付ける印と同じ色（緑・mark2・mark3・mark90）
-    return [lambda img, w, y0, y1: _time_table(img, w, y0, y1, "BEST LAP", "Lap[s]", best, t.good),
+    return [lambda img, w, y0, y1: _time_table(img, w, y0, y1, "BEST LAP", "Lap[s]", best, t.good, page),
             lambda img, w, y0, y1: _time_table(img, w, y0, y1, f"FASTEST {CONSECUTIVE2_LAPS} CONSECUTIVE LAPS",
-                                               "Time[s]", consecutive2, t.mark2),
+                                               "Time[s]", consecutive2, t.mark2, page),
             lambda img, w, y0, y1: _time_table(img, w, y0, y1, f"FASTEST {CONSECUTIVE_LAPS} CONSECUTIVE LAPS",
-                                               "Time[s]", consecutive, t.mark3),
+                                               "Time[s]", consecutive, t.mark3, page),
             most]
 
 
 def render_ranking(best, consecutive, endurance, endurance_sec: float = ENDURANCE_SEC,
                    width: int = WIN_W, height: int = WIN_H, consecutive2=(), camera: bool = False,
-                   column: bool = False) -> np.ndarray:
+                   column: bool = False, page: int = 0) -> np.ndarray:
     """上からベストラップ、2周連続、3周連続、耐久の順位表（高さを4等分）。入りきらない分は出さない。
     camera なら上にカメラの段（camera_rect。中は空けておき、draw_camera で毎フレーム描く）、下に表を 2×2。
-    column（メイン画面の右の列）なら、カメラの下でも表を縦に4つ並べる。"""
+    column（メイン画面の右の列）なら、カメラの下でも表を縦に4つ並べる。
+    page: 入りきらない表は、この番号のページを出す（App が表示間隔ごとに1つ増やす。0 なら上から）。"""
     img = np.full((height, width, 3), theme().tile, np.uint8)
-    tables = _tables(best, consecutive, endurance, endurance_sec, consecutive2)
+    tables = _tables(best, consecutive, endurance, endurance_sec, consecutive2, page)
     if not camera or column:
         top = camera_rect(width, height, True)[3] if camera else 0
         ys = [top + (height - top) * k // 4 for k in range(5)]

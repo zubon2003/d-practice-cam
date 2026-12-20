@@ -249,6 +249,8 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
         ("theme", tr("Color theme (T key)"), (config.data.get("display") or {}).get("theme", "dark")),
         ("ranking_in_main", tr("Show the ranking on the right of the main window (off = separate window)"),
          (config.data.get("display") or {}).get("ranking_in_main", True)),
+        ("ranking_page_sec", tr("Ranking page interval when not all pilots fit (s; 0 = top only)"),
+         (config.data.get("display") or {}).get("ranking_page_sec", 5)),
         ("device_names", tr("Receiver device names (comma separated)"), ", ".join(config.receiver.get("device_names", []))),
         ("quad_enabled", tr("Use an HDMI 4-in-1 receiver (2x2 split, through an HDMI capture)"),
          (config.data.get("quad") or {}).get("enabled", False)),
@@ -644,6 +646,7 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
                 "language": "ja" if gvars["language"].get() == "ja" else "en",
                 "rank_camera": rank_camera_values(),
                 "ranking_in_main": bool(gvars["ranking_in_main"].get()),
+                "ranking_page_sec": _num(gvars["ranking_page_sec"].get(), float),
             }
             import os
             rcv = general["rank_camera"]
@@ -654,6 +657,8 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
                     raise ValueError(tr("Video file not found: {path}", path=rcv["video_file"]))
             elif rcv["enabled"] and not rcv["device_name"]:
                 raise ValueError(tr("Choose the camera for the ranking window"))
+            if general["ranking_page_sec"] < 0:
+                raise ValueError(tr("Ranking page interval must be 0 or more"))
             if general["rank_camera"]["trail_sec"] < 0:
                 raise ValueError(tr("Seconds until a trail fades must be 0 or more"))
             if not general["device_names"]:
@@ -724,6 +729,8 @@ def apply_general(config, general: dict) -> dict:
             bool((config.data.get("display") or {}).get("ranking_in_main", True)) != general["ranking_in_main"]:
         config.data.setdefault("display", {})["ranking_in_main"] = general["ranking_in_main"]
         changed["layout"] = True    # ランキングの出し方。ウィンドウの大きさを合わせる
+    if "ranking_page_sec" in general:     # 描くときに読むので、開き直しなどは要らない
+        config.data.setdefault("display", {})["ranking_page_sec"] = general["ranking_page_sec"]
     if "theme" in general:          # 配色は描くときに読むので、開き直しなどは要らない
         config.data.setdefault("display", {})["theme"] = general["theme"]
     if "language" in general:       # Tk の画面の言語。次に開いた画面から

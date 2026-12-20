@@ -75,6 +75,7 @@ DEFAULT_CONFIG = {
         "fps_threshold": 28,
         "theme": "dark",       # 配色。dark（濃い地）/ light（白い地、日光の下で見やすい）。T キーで切り替え
         "ranking_in_main": True,   # ランキングをメイン画面の右の列に出す（1920×1080 向け）。false なら別ウィンドウ
+        "ranking_page_sec": 5,    # ランキングの表に入りきらないとき、この秒数ごとに次の人たちを出す。0 なら上から入るだけ
         "language": "en",      # 設定画面など Tk の画面の言語。en / ja（メイン画面とログは英語のまま）
     },
     "aruco": {

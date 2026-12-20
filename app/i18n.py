@@ -83,6 +83,9 @@ JA = {
     "Ranking camera": "ランキングのカメラ",
     "Show the ranking on the right of the main window (off = separate window)":
         "ランキングをメイン画面の右に出す（オフ = 別ウィンドウ）",
+    "Ranking page interval when not all pilots fit (s; 0 = top only)":
+        "ランキングに入りきらないとき、次の人たちに切り替える秒数（0 = 上位だけ）",
+    "Ranking page interval must be 0 or more": "ランキングを切り替える秒数は 0 以上にしてください",
     "Show a camera in the ranking window": "ランキングのウィンドウにカメラを出す",
     "Camera (UVC device)": "カメラ（UVC デバイス）",
     "Lighten composite (keep the light trails of the drones)": "比較明合成（機体の光の軌跡を残す）",

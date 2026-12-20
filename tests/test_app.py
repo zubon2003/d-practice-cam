@@ -1357,6 +1357,28 @@ def test_ranking():
         assert rk.render_ranking([], [], []).shape == (rk.WIN_H, rk.WIN_W, 3)
         best, consecutive, end = before
         assert rk.render_ranking(best * 50, consecutive * 50, end * 50, 90, 500, 300).shape == (300, 500, 3)   # 入りきらない
+        # 入りきらないときはページを切り替えて全員を出す（最後まで行ったら最初に戻る）。入りきるならページは関係ない
+        many = [(f"P{i}", 10.0 + i) for i in range(25)]
+        drawn = []
+        orig_put = rk._put
+        rk._put = lambda img, s, *a, **k: drawn.append(s)
+        try:
+            pages = []
+            for page in range(4):
+                drawn.clear()
+                rk._table(np.zeros((36 + 30 + 10 * rk.ROW_H, 400, 3), np.uint8), 400, 0, 36 + 30 + 10 * rk.ROW_H,
+                          "BEST LAP", [("#", 30, True), ("Pilot", 46, False), ("Lap", 386, True)],
+                          [[str(i + 1), p, f"{t:.2f}"] for i, (p, t) in enumerate(many)], None, page)
+                pages.append([s for s in drawn if re.fullmatch(r"P\d+", s)])
+                assert f"{page % 3 + 1}/3" in drawn, drawn
+            assert pages[0] == [f"P{i}" for i in range(10)] and pages[1] == [f"P{i}" for i in range(10, 20)]
+            assert pages[2] == [f"P{i}" for i in range(20, 25)] and pages[3] == pages[0]
+            drawn.clear()
+            rk._table(np.zeros((400, 400, 3), np.uint8), 400, 0, 400, "BEST LAP",
+                      [("#", 30, True), ("Pilot", 46, False)], [["1", "A"]], None, 7)
+            assert "A" in drawn and not any("/" in s for s in drawn)
+        finally:
+            rk._put = orig_put
 
         # ファイルは日付で分けない1つだけ（laps/laps.jsonl）
         assert os.listdir(folder) == ["laps.jsonl"] and r.path == laplog.laps_path(folder)

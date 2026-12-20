@@ -550,11 +550,12 @@ class App:
         カメラがオンなら新しいフレームを毎回重ねる。column はメイン画面の右の列（カメラの下も表を縦に4つ）。"""
         camera = self.rank_camera_enabled()
         sec = self.endurance_sec()
-        key = (self.laplog.ver, w, h, sec, ui.theme().name, camera, column)
+        page = self.ranking_page()
+        key = (self.laplog.ver, w, h, sec, ui.theme().name, camera, column, page)
         if state.get("key") != key:
             r = self.laplog.ranking(sec)
             state["base"] = render_ranking(r[0], r[1], r[2], sec, w, h, consecutive2=r[5], camera=camera,
-                                           column=column)
+                                           column=column, page=page)
             state["key"] = key
         if not camera:
             return state["base"]
@@ -566,6 +567,15 @@ class App:
         rk.draw_camera(img, rk.camera_rect(w, h, column), frame, cam.label() if cam else "",
                        self.rank_camera_msg or "NO SIGNAL")
         return img
+
+    def ranking_page(self) -> int:
+        """ランキングの表に入りきらないとき、いま出すページの番号（display.ranking_page_sec 秒ごとに1つ進む）。
+        0 秒なら切り替えず、上から入るだけ出す。"""
+        try:
+            sec = float((self.config.data.get("display") or {}).get("ranking_page_sec", 5) or 0)
+        except (TypeError, ValueError):
+            sec = 0.0
+        return int(time.monotonic() // sec) if sec > 0 else 0
 
     def rank_column_w(self, win_w: int) -> int:
         """メイン画面の右のランキングの列の幅。出さないときは 0。"""
@@ -603,11 +613,11 @@ class App:
         cam = self.rank_camera
         mark = (state.get("key"), cam.seq if cam else -1, cam is None or cam.no_signal())
         if state.get("mark") == mark and state.get("size") == (w, h) and \
-                state.get("ver") == (self.laplog.ver, ui.theme().name, self.endurance_sec()):
+                state.get("ver") == (self.laplog.ver, ui.theme().name, self.endurance_sec(), self.ranking_page()):
             return                          # 何も変わっていない
         cv2.imshow(RANK_WIN, self.ranking_image(state, w, h, False))
         state.update(mark=(state.get("key"), cam.seq if cam else -1, cam is None or cam.no_signal()), size=(w, h),
-                     ver=(self.laplog.ver, ui.theme().name, self.endurance_sec()))
+                     ver=(self.laplog.ver, ui.theme().name, self.endurance_sec(), self.ranking_page()))
 
     # ---------- メインループ ----------
     def run(self):
