@@ -52,6 +52,7 @@ The app splits the one video into top-left = CH1, top-right = CH2, bottom-left =
 - By default the capture is read at 1920x1080, 30 fps, MJPG (each quarter is 960x540). At 1280x720 a quarter is only 640x360 and the QR code in the drone's OSD is too small to read. Choose 60 fps with `HDMI capture frame rate` in the settings (or start with `--fps 60`; a capture that cannot do 60 fps runs at its maximum). To change the resolution, edit `width` / `height` under `quad` in `config.yaml`
 - If the receiver draws a frame or text at the edges and the split is off, set where each channel is cut out with `tiles` under `quad` in `config.yaml` (`[x, y, w, h]` as fractions of the video width and height)
 - Unlike 4 USB receivers there is only one video, so each channel's fps is the capture's fps
+- Each quarter is the receiver's 4:3 video stretched to 16:9, so the app shows it back at 4:3
 
 ## On a Mac
 
@@ -89,10 +90,10 @@ If there are lap records from before, the app **asks whether to delete them** be
 | No. | What it shows |
 | --- | --- |
 | 1 | The state (`STANDBY` or `RUNNING`) and the time since timing started |
-| 2 | The band. If a pilot name was read from a QR code, it is added, like `F1:CHO!` (see [Pilot names](#pilot-names-qr-codes)) |
-| 3 | The capture frame rate. Green is normal (see [Troubleshooting](#troubleshooting)) |
+| 2 | Top left of the video: the pilot name (read from a QR code or markers, see [Pilot names](#pilot-names-qr-codes)), or the band if none was read |
+| 3 | Top right of the video: the capture frame rate. Green is normal (see [Troubleshooting](#troubleshooting)) |
 | 4 | While a marker is visible, a green frame is drawn around the video and the marker |
-| 5 | A timer that counts up from the last pass and goes back to 0 at each pass (`--.--` before the start) |
+| 5 | Top of the video, between the pilot name and the fps: a stopwatch that counts up from the last pass and goes back to 0 at each pass (`--.--` before the start) |
 | 6 | Laps, newest first: pilot name, lap time, and `[lap count] total time` since the start |
 | 7 | A green lap is that pilot's best lap (the one shown as BEST LAP in the ranking window) |
 | 8 | `----HH:MM:SS----` is the time of a start, so it separates sessions |
@@ -165,7 +166,7 @@ The lap stays in the list, grayed out and crossed through, and is left out of th
 
 Show the pilot name as a QR code on the Betaflight startup screen to time laps for each pilot. To create the QR code, see [QR Boot Logo Maker](https://chibaron.github.io/qr-boot-logo-maker/).
 
-The app reads the QR code that appears in the video when a drone starts up and uses it as that channel's pilot name. It appears on screen like `F1:CHO!`.
+The app reads the QR code that appears in the video when a drone starts up and uses it as that channel's pilot name. The band at the top left of the video changes to the pilot name, like `CHO!`.
 
 - When a QR code is read, the app announces the entry, and the next pass is the start. If you restart the drone, it enters again right away, even with the same name.
 - A channel with no QR code read, or one that was cleared because no one passed, uses the band name (F1, etc.).
@@ -316,7 +317,7 @@ Put S1, S2 and S3 gates on the course to time each sector.
 - When a gate is missed, only the two sectors next to it are not recorded (e.g. missing S1 leaves out S1 and S2, but S3 and S4 are recorded). Sectors are never added together. The lap is counted as usual
 - `minLap` applies only to laps, not to sector times (a sector shorter than `minLap` is recorded as it is)
 - The main window makes the lap lists shorter and shows the ranking of the best time of each of S1-S4 at the bottom. When it does not fit, it pages every `Ranking page interval` seconds
-- Each channel shows its sector times in one line at the top of the video, under the band name (`S1 3.12  S2 2.85  S3 -  S4 -`). Each sector is added as soon as its gate is passed, and the previous lap's sectors stay until the next S1
+- Each channel shows its sector times in one line at the bottom of the video (`S1 3.12  S2 2.85  S3 -  S4 -`). Each sector is added as soon as its gate is passed, and the previous lap's sectors stay until the next S1
 - While it is on, the marker type in General is not used. Turn it off to go back to the usual window and timing
 - Sector times are saved as `sectors` in the lap lines of `laps/laps.jsonl` (and logged as `sectors 3.10 / 2.85 / ...`)
 

@@ -1234,7 +1234,7 @@ def test_sector_times():
     ui._view = old_view                 # ほかのテストは既定の大きさで見る
     img = rk.render_sectors(want, 1440)
     assert img.shape == (rk.SECTOR_STRIP_H, 1440, 3)
-    # 映像の上側に1行で出す（測っていない ch は出さない）
+    # 映像の一番下に1行で出す（測っていない ch は出さない）
     assert ui.sector_text((3.12, None, 12.345, None)) == "S1 3.12  S2 -  S3 12.35  S4 -"
     tile = np.zeros((240, 320, 3), np.uint8)
     ui.draw_tile(tile, (0, 0, 320, 240), "F1", np.full((240, 320, 3), 200, np.uint8), Detection(False), False,
@@ -1242,7 +1242,29 @@ def test_sector_times():
     plain = np.zeros((240, 320, 3), np.uint8)
     ui.draw_tile(plain, (0, 0, 320, 240), "F1", np.full((240, 320, 3), 200, np.uint8), Detection(False), False,
                  None, True, 60.0)
-    assert (tile[40:75] != plain[40:75]).any() and (tile[120:200] == plain[120:200]).all()
+    assert (tile[205:238] != plain[205:238]).any() and (tile[60:190] == plain[60:190]).all()
+    # HDMI 4 in 1（aspect=4:3）: 16:9 の1画面を 4:3 に戻して、4:3 の枠いっぱいに出す（上下に帯を作らない）
+    frame169 = np.full((540, 960, 3), 200, np.uint8)
+    quad = np.zeros((240, 320, 3), np.uint8)
+    ui.draw_tile(quad, (0, 0, 320, 240), "F1", frame169, Detection(False), False, None, False, 60.0,
+                 aspect=ui.QUAD_ASPECT)
+    keep = np.zeros((240, 320, 3), np.uint8)
+    ui.draw_tile(keep, (0, 0, 320, 240), "F1", frame169, Detection(False), False, None, False, 60.0)
+    assert (quad[200, 160] == 200).all() and not (keep[230, 160] == 200).all()    # ふだんは 16:9 のまま（帯）
+    # 一番上の行は パイロット名・ストップウォッチ・FPS（パイロット名を読んでいればバンド名は出さない）
+    texts = []
+    orig_text = ui._text
+    ui._text = lambda img, s, org, *a, **k: texts.append((s, org))
+    try:
+        ui.draw_tile(np.zeros((240, 320, 3), np.uint8), (0, 0, 320, 240), "F1", frame169, Detection(False),
+                     False, 100.0, True, 60.0, pilot="TARO", now=103.5, sectors=(1.0, None, None, None))
+    finally:
+        ui._text = orig_text
+    pos = {s: org for s, org in texts}
+    assert "F1" not in pos and "F1:TARO" not in pos, texts
+    assert pos["TARO"][0] < pos["3.50"][0] < pos["60.0 fps"][0], texts                # 左から 名前・時間・FPS
+    assert pos["TARO"][1] == pos["3.50"][1] == pos["60.0 fps"][1] < 60, texts           # 一番上の同じ行
+    assert pos["S1 1.00  S2 -  S3 -  S4 -"][1] > 200, texts                              # セクターは一番下
 
     # 設定画面の反映: 変わったときだけ True（受信器を開き直す）
     cfg = Config(os.path.join(tempfile.gettempdir(), "sector_cfg_unused.yaml"))

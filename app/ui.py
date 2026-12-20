@@ -432,29 +432,44 @@ def ascii_text(s: str) -> str:
 
 
 def sector_text(sectors) -> str:
-    """映像の上に出すセクタータイムの1行（"S1 3.12  S2 2.85  S3 -  S4 -"）。"""
+    """映像の下に出すセクタータイムの1行（"S1 3.12  S2 2.85  S3 -  S4 -"）。"""
     return "  ".join(f"S{k + 1} " + ("-" if s is None else f"{s:.2f}") for k, s in enumerate(sectors[:4]))
 
 
+QUAD_ASPECT = 4 / 3     # HDMI 4 in 1 の1画面は、受信器の 4:3 の映像が 16:9 に引き伸ばされているので 4:3 に戻して出す
+
+
+def _shade(canvas, x0, y0, x1, y1, k: float = 0.45) -> None:
+    """明るい映像の上でも文字が読めるよう、その範囲を暗くする（半透明の帯）。"""
+    region = canvas[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
+    region[:] = (region.astype(np.float32) * k).astype(np.uint8)
+
+
 def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measuring, fps=0.0,
-              pilot=None, qr_pts=None, now=None, sectors=None):
-    """last_pass は最後に数えた通過（起点を含む）の time.monotonic()。右下にそこからの経過時間を数え上げる。
-    sectors（セクタータイムを測っているとき、S1〜S4）は、映像の上側（バンド名の下）に1行で出す。"""
+              pilot=None, qr_pts=None, now=None, sectors=None, aspect=None):
+    """1ch 分の映像。一番上の行に「パイロット名（バンド名）  ストップウォッチ  FPS」、
+    sectors（セクタータイムを測っているとき、S1〜S4）は一番下に1行で出す。
+    last_pass は最後に数えた通過（起点を含む）の time.monotonic()。ストップウォッチはそこからの経過時間（計測中だけ）。
+    aspect を渡すと、映像をその縦横比（HDMI 4 in 1 なら 4:3）に直して出す。無ければ映像の縦横比のまま。"""
     x, y, w, h = rect
     cv2.rectangle(canvas, (x, y), (x + w - 1, y + h - 1), _theme.tile, -1)
     if frame is not None and not no_signal:
         fh, fw = frame.shape[:2]
-        s = min(w / fw, h / fh)
-        nw, nh = int(fw * s), int(fh * s)
+        if aspect:
+            nw, nh = (w, int(w / aspect)) if w / aspect <= h else (int(h * aspect), h)
+        else:
+            s = min(w / fw, h / fh)
+            nw, nh = int(fw * s), int(fh * s)
+        sx, sy = nw / fw, nh / fh
         ox, oy = x + (w - nw) // 2, y + (h - nh) // 2
         canvas[oy:oy + nh, ox:ox + nw] = cv2.resize(frame, (nw, nh))
         # 見つけたマーカー。「見えた」なら緑、まだなら黄色（FGM の左右が組になっていない、ArUco の min_markers に足りない）
         marker_color = GREEN if detection.visible else YELLOW
         for pts in detection.corners:
-            p = (np.array(pts) * s + (ox, oy)).astype(np.int32)
+            p = (np.array(pts) * (sx, sy) + (ox, oy)).astype(np.int32)
             cv2.polylines(canvas, [p], True, marker_color, 2, cv2.LINE_AA)
         if qr_pts is not None:   # パイロット名を読んだ QR
-            p = (np.array(qr_pts) * s + (ox, oy)).astype(np.int32)
+            p = (np.array(qr_pts) * (sx, sy) + (ox, oy)).astype(np.int32)
             cv2.polylines(canvas, [p], True, CYAN, 2, cv2.LINE_AA)
         if detection.visible:   # マーカー検出中は枠を緑に
             cv2.rectangle(canvas, (x + 2, y + 2), (x + w - 3, y + h - 3), GREEN, 4)
@@ -464,37 +479,44 @@ def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measur
         _text(canvas, msg, (x + (w - tw) // 2, y + (h + th) // 2), 1.2, RED, 3)
 
     scale = max(0.8, min(w / 640, h / 480) * 1.4)
-    # バンド名。QR でパイロット名を読んでいれば "F1:TARO"（ラップはこの名前で送る）
-    label = f"{band}:{pilot}" if pilot else band
-    ls = scale * 1.1
-    while _text_size(label, ls, 3)[0] > w - 160 and ls > 0.5:   # 右上の FPS と重ならないよう縮める
-        ls *= 0.9
-    _text(canvas, label, (x + 14, y + int(42 * scale)), ls, YELLOW, 3)
-    # 取り込み・検出のフレームレート（28fps以上は緑、20fps以下は赤、その間は黄色）
+    base = y + int(36 * scale)          # 一番上の行の文字の下端
+    _shade(canvas, x + 1, y + 1, x + w - 1, base + int(9 * scale))     # 明るい映像の上でも読めるよう、上の行を暗くする
+    # 右: 取り込み・検出のフレームレート（28fps以上は緑、20fps以下は赤、その間は黄色）
     fps_v = 0.0 if no_signal else fps
     fps_s = f"{fps_v:.1f} fps"
     fps_color = GREEN if fps_v >= 28 else (RED if fps_v <= 20 else YELLOW)
-    fw_, _ = _text_size(fps_s, 0.7, 2)
-    _text(canvas, fps_s, (x + w - fw_ - 14, y + 32), 0.7, fps_color, 2)
-    if sectors is not None:     # セクタータイム（走っている途中は通った S まで、通る前は直前のラップ）
+    fs = 0.55 * scale / 0.8
+    fw_, _ = _text_size(fps_s, fs, 2)
+    right = x + w - 10 - fw_            # これより左に、ストップウォッチと名前を置く
+    _text(canvas, fps_s, (right, base), fs, fps_color, 2)
+    # 中: ストップウォッチ（ゲート通過で 0 に戻り、数え上げる。計測中だけ）
+    if measuring:
+        now = time.monotonic() if now is None else now
+        timer_s = format_elapsed(None if last_pass is None else now - last_pass)
+        ts = scale * 1.1
+        # 数字の幅で文字が左右に揺れないよう、全部 0 にしたときの幅で左端を決める
+        tw, _ = _text_size("".join("0" if c.isdigit() else c for c in timer_s), ts, 3)
+        right -= tw + 12
+        _text(canvas, timer_s, (right, base), ts, WHITE, 3, outline_px=max(2, round(scale * 3)))
+    # 左: パイロット名（QR・マーカーで読んだ名前。ラップはこの名前で送る）。読んでいなければバンド名
+    label = pilot or band
+    room = right - 10 - (x + 12)
+    ls = scale * 1.1
+    while _text_size(label, ls, 3)[0] > room and ls > 0.7 * scale:     # ストップウォッチと重ならないよう縮め、
+        ls *= 0.9
+    while len(label) > 1 and _text_size(label, ls, 3)[0] > room:     # それでも入らなければ後ろを切る
+        label = label[:-1]
+    _text(canvas, label, (x + 12, base), ls, YELLOW, 3)
+    # 一番下: セクタータイム（走っている途中は通った S まで、通る前は直前のラップ）
+    if sectors is not None:
         st = sector_text(sectors)
         ss = 0.6
         while _text_size(st, ss, 2)[0] > w - 20 and ss > 0.35:
             ss *= 0.9
-        ty = y + int(42 * scale) + int(30 * ss) + 8
         th = _text_size(st, ss, 2)[1]
-        y0, y1 = max(y + 1, ty - th - 6), min(y + h - 1, ty + 7)
-        band_ = canvas[y0:y1, x + 1:x + w - 1]      # 明るい映像の上でも読めるよう、半透明の暗い帯を敷く
-        band_[:] = (band_.astype(np.float32) * 0.45).astype(np.uint8)
-        _text(canvas, st, (x + 14, ty), ss, WHITE, 2)
-    if measuring:       # ゲート通過で 0 に戻り、数え上げるタイマー
-        now = time.monotonic() if now is None else now
-        timer_s = format_elapsed(None if last_pass is None else now - last_pass)
-        # 数字の幅で文字が左右に揺れないよう、全部 0 にしたときの幅で左端を決める
-        tw, _ = _text_size("".join("0" if c.isdigit() else c for c in timer_s), scale * 1.6, 4)
-        # 明るい映像の上でも読めるよう、縁取りを太くする（文字の大きさに合わせる）
-        _text(canvas, timer_s, (x + w - tw - 18, y + h - 20), scale * 1.6, YELLOW, 4,
-              outline_px=max(3, round(scale * 3)))
+        ty = y + h - 9
+        _shade(canvas, x + 1, ty - th - 7, x + w - 1, y + h - 1)
+        _text(canvas, st, (x + 12, ty), ss, WHITE, 2)
     cv2.rectangle(canvas, (x, y), (x + w - 1, y + h - 1), _theme.line, 1)
 
 
@@ -595,7 +617,8 @@ def render(workers, measuring, started_at, fb_status, fb_pending, root, message=
     for w, rect in zip(workers, tile_rects(n)):
         frame, det, _, last_pass, fps, pilot, qr_pts = w.snapshot()
         draw_tile(canvas, rect, w.band, frame, det, w.no_signal, last_pass, measuring, fps,
-                  pilot, qr_pts, sectors=w.sector_display() if hasattr(w, "sector_display") else None)
+                  pilot, qr_pts, sectors=w.sector_display() if hasattr(w, "sector_display") else None,
+                  aspect=QUAD_ASPECT if hasattr(getattr(w, "source", None), "quad") else None)
     if not measuring:
         draw_standby_banner(canvas, n, version)
     top = canvas[:BAR_H + _video_h(n)]
