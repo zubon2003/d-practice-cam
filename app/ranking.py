@@ -73,6 +73,8 @@ def compute(laps_by_rx: dict, endurance_sec: float = ENDURANCE_SEC):
                 continue
             if lap.sectors:
                 for k, sec in enumerate(lap.sectors[:4]):
+                    if sec is None:         # ゲートを見落として測れなかった区間
+                        continue
                     s = sector_best[k].get(lap.pilot)
                     if s is None or sec < s:
                         sector_best[k][lap.pilot] = sec

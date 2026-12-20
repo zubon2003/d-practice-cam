@@ -68,7 +68,7 @@ class Lap:
     total: float        # 起点からのトータル（秒）
     wall: float         # 通過時刻（time.time()）
     void: bool = False  # ミス計測として無効にした
-    sectors: tuple | None = None    # セクタータイム（S1〜S4 の秒数）。測っていないラップは None
+    sectors: tuple | None = None    # セクタータイム（S1〜S4 の秒数。測れなかった区間は None）。測っていないラップは None
 
     @property
     def is_start(self) -> bool:
@@ -98,7 +98,7 @@ class LapLog:
         """ラップ確定（main.App.on_lap）ごとに呼ぶ。lap が 999 なら起点。
         そのパイロットのベストラップ（ファイルの全ラップの中で）を更新したら True（最初のラップも更新。lap2firebase と同じ）。"""
         with self.lock:
-            sec = tuple(round(float(x), 2) for x in sectors) if sectors else None
+            sec = tuple(None if x is None else round(float(x), 2) for x in sectors) if sectors else None
             new = Lap(rx, band, pilot, round(float(lap), 2), int(count), round(float(total), 2), float(wall),
                       sectors=sec)
             new_best = False
@@ -188,7 +188,8 @@ class LapLog:
                 rec = json.loads(line)
                 if "lap" in rec:
                     sec = rec.get("sectors")
-                    sec = tuple(float(x) for x in sec) if isinstance(sec, list) and len(sec) == 4 else None
+                    sec = tuple(None if x is None else float(x) for x in sec) \
+                        if isinstance(sec, list) and len(sec) == 4 else None
                     self.laps.setdefault(str(rec["rx"]), []).append(Lap(
                         str(rec["rx"]), str(rec.get("band", "")), str(rec.get("pilot", "")), float(rec["lap"]),
                         int(rec.get("count", 0)), float(rec.get("total", 0.0)), float(rec["wall"]),

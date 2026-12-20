@@ -1130,12 +1130,21 @@ def test_sector_times():
     s = st.finish(4.0, 0.0)
     assert s is not None and [round(x, 1) for x in s] == [1.2, 1.0, 1.0, 0.8], s
     assert abs(sum(s) - 4.0) < 0.05
-    seen("1", 5.0, 5.2, 4.0)
-    seen("3", 6.0, 6.2, 4.0)            # S2 を飛ばした
-    assert st.finish(7.0, 4.0) is None
-    seen("2", 8.0, 8.2, 7.0)            # S1 より先に S2
-    seen("1", 8.5, 8.7, 7.0)
-    assert st.finish(9.0, 7.0) is None and st.next == 0
+    r1 = lambda s: [None if x is None else round(x, 1) for x in s]     # noqa: E731
+    seen("2", 6.0, 6.2, 4.0)            # S1 を見落とした: S1・S2 は無し（合算しない）、S3・S4 は残す
+    seen("3", 7.0, 7.2, 4.0)
+    assert r1(st.finish(8.0, 4.0)) == [None, None, 1.0, 0.8]
+    seen("1", 9.0, 9.2, 8.0)
+    seen("3", 10.0, 10.2, 8.0)          # S2 を見落とした: S2・S3 は無し
+    assert r1(st.finish(11.0, 8.0)) == [1.2, None, None, 0.8]
+    seen("1", 12.0, 12.2, 11.0)
+    seen("2", 13.0, 13.2, 11.0)         # S3 を見落とした: S3・S4 は無し
+    assert r1(st.finish(14.0, 11.0)) == [1.2, 1.0, None, None]
+    seen("2", 15.0, 15.2, 14.0)         # S1 より先に S2: 後から通った S1 は数えない
+    seen("1", 15.5, 15.7, 14.0)
+    seen("3", 16.0, 16.2, 14.0)
+    assert r1(st.finish(17.0, 14.0)) == [None, None, 1.0, 0.8]
+    assert st.finish(18.0, 17.0) is None and st.times == [None] * 3     # S を1つも通らなかった
 
     # ChannelWorker: スタートのゲートだけでラップを数え、区間を PassEvent に入れる
     plan = [("", 0.2), ("fgm", 0.2), ("", 0.4), ("1", 0.2), ("", 0.4), ("2", 0.2), ("", 0.4), ("3", 0.2),
@@ -1173,7 +1182,10 @@ def test_sector_times():
         time.sleep(0.05)
     w.stop()
     assert [e.lap == 999.0 for e in events] == [True, False, False], [e.lap for e in events]
-    assert events[0].sectors is None and events[2].sectors is None, events      # 3 周目は S2 を飛ばした
+    assert events[0].sectors is None, events
+    s3 = events[2].sectors              # 3 周目は S2 を見落とした: S2・S3 は無し、S1・S4 は残す
+    assert s3 is not None and s3[1] is None and s3[2] is None, s3
+    assert abs(s3[0] - 0.6) < LAP_TOL and abs(s3[3] - 0.6) < LAP_TOL, s3
     s = events[1].sectors
     assert s is not None and all(abs(x - 0.6) < LAP_TOL for x in s), s
     assert abs(sum(s) - events[1].lap) < 0.05, (s, events[1].lap)
@@ -1185,15 +1197,17 @@ def test_sector_times():
         r.add("rx", "F1", "A", 10.0, 1, 10.0, 110.0, (2.0, 3.0, 2.5, 2.5))
         r.add("rx", "F1", "A", 9.0, 2, 19.0, 119.0, (1.5, 3.5, 2.0, 2.0))
         r.add("rx", "F1", "A", 8.0, 3, 27.0, 127.0)                         # 区間なし
+        r.add("rx", "F1", "A", 8.5, 4, 35.5, 135.5, (None, None, 1.0, 1.5))   # S1 を見落とした
         r.add("rx2", "F2", "B", 999, 0, 0, 100.0)
         r.add("rx2", "F2", "B", 9.5, 1, 9.5, 109.5, (1.8, 2.9, 2.4, 2.4))
         r.add("rx2", "F2", "B", 7.0, 2, 16.5, 116.5, (1.0, 1.0, 1.0, 4.0))
         r.toggle_void("rx2", 116.5)
-        want = [[("A", 1.5), ("B", 1.8)], [("B", 2.9), ("A", 3.0)], [("A", 2.0), ("B", 2.4)],
-                [("A", 2.0), ("B", 2.4)]]
+        want = [[("A", 1.5), ("B", 1.8)], [("B", 2.9), ("A", 3.0)], [("A", 1.0), ("B", 2.4)],
+                [("A", 1.5), ("B", 2.4)]]
         assert r.ranking(90)[6] == want, r.ranking(90)[6]
         assert laplog.LapLog(folder).ranking(90)[6] == want                 # 起動し直しても残る
         assert laplog.LapLog(folder).laps["rx"][3].sectors is None
+        assert laplog.LapLog(folder).laps["rx"][4].sectors == (None, None, 1.0, 1.5)
 
     # 画面: 測るときだけ一番下に段を空け、ラップの一覧をその分低くする
     old_view = ui.view()

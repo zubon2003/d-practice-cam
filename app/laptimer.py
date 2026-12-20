@@ -213,10 +213,11 @@ class LapTimer:
 
 class SectorTracker:
     """1ch 分のセクタータイム。S1・S2・S3 のゲートの通過を LapTimer と同じ方法（見えて→消えて flicker 秒）で決め、
-    スタート → S1 → S2 → S3 → スタート の順に全部通ったラップだけ、4つの区間の秒数を出す。
-    S1 = スタート→S1、S2 = S1→S2、S3 = S2→S3、S4 = S3→スタート（次のラップの起点）。
-    順番を飛ばした（ゲートの見落としなど）ラップは区間を出さない（ラップはいつも通り数える）。
-    同じゲートを続けて通った（見え隠れ）ときは最初の通過のまま。ラップの起点・確定は ChannelWorker が知らせる。"""
+    ラップごとに4つの区間の秒数を出す。S1 = スタート→S1、S2 = S1→S2、S3 = S2→S3、S4 = S3→スタート（次のラップの起点）。
+    ゲートを見落としたときは、そのゲートの前後の2区間だけ None にして、両端の通過が分かっている区間は残す
+    （例: S1 を見落とすと S1・S2 が None、S3・S4 はそのまま。合算はしない）。
+    同じゲートを続けて通った（見え隠れ）ときは最初の通過のまま。後ろのゲートを通った後に前のゲートを通ったとき
+    （順番が逆）は、その前のゲートは通らなかったことにする。ラップの起点・確定は ChannelWorker が知らせる。"""
 
     def __init__(self, gates: list[str], flicker_ms: float = 200, appear_ms: float = 0):
         self.start_key = gates[0]
@@ -232,8 +233,7 @@ class SectorTracker:
 
     def new_lap(self) -> None:
         """ラップの起点（スタートの通過）から数え直す。"""
-        self.next = 0                   # 次に通るはずの S の番号（0〜2、3 なら S3 まで通った）。-1 ならこのラップは無効
-        self.times = [None] * len(self.split_keys)
+        self.times = [None] * len(self.split_keys)     # このラップで S1〜S3 を通った時刻（通っていなければ None）
 
     def update(self, t: float, gates_visible, lap_start: float | None) -> None:
         """フレームごとに呼ぶ。gates_visible は見えているマーカー、lap_start はいまのラップの起点（無ければ None）。"""
@@ -249,21 +249,20 @@ class SectorTracker:
                 self._split(k, tp, lap_start)
 
     def _split(self, k: int, tp: float, lap_start: float | None) -> None:
-        if lap_start is None or self.next < 0 or tp <= lap_start or k < self.next:
-            return                      # 起点の前・無効にしたラップ・もう通ったゲート
-        prev = self.times[k - 1] if k > 0 else lap_start
-        if k == self.next and tp > prev:
-            self.times[k] = tp
-            self.next += 1
-        else:
-            self.next = -1              # 順番を飛ばした: このラップの区間は出さない
+        if lap_start is None or tp <= lap_start or self.times[k] is not None:
+            return                      # 起点の前・もう通ったゲート（最初の通過のまま）
+        if any(t is not None for t in self.times[k + 1:]):
+            return                      # 後ろのゲートを先に通った: 順番が逆なので数えない
+        self.times[k] = tp
 
     def finish(self, t_pass: float, lap_start: float | None):
-        """スタートを通ってラップが決まったときに呼ぶ。全部の S を順に通っていれば4つの区間の秒数
-        （10ms 未満切り捨て）、そうでなければ None。次のラップを数え始める。"""
+        """スタートを通ってラップが決まったときに呼ぶ。4つの区間の秒数（10ms 未満切り捨て）を返す。
+        両端の通過が分からない区間は None。1つも分からなければ None。次のラップを数え始める。"""
         out = None
-        if lap_start is not None and self.next == len(self.split_keys) and t_pass > self.times[-1]:
+        if lap_start is not None:
             pts = [lap_start] + self.times + [t_pass]
-            out = tuple(math.floor((b - a) * 100) / 100 for a, b in zip(pts, pts[1:]))
+            secs = tuple(math.floor((b - a) * 100) / 100 if a is not None and b is not None and b > a else None
+                         for a, b in zip(pts, pts[1:]))
+            out = secs if any(s is not None for s in secs) else None
         self.new_lap()
         return out

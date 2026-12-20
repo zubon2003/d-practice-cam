@@ -350,7 +350,8 @@ class App:
         label = "START" if ev.lap >= 999 else f"{ev.lap:.2f}s"
         log.info("LAP %s %s %s%s%s", ev.band, ev.pilot_name, label,
                  f" (lap {ev.lap_count}, total {ev.total:.2f}s)" if ev.lap < 999 else "",
-                 " sectors " + " / ".join(f"{s:.2f}" for s in ev.sectors) if ev.sectors else "")
+                 " sectors " + " / ".join("-" if s is None else f"{s:.2f}" for s in ev.sectors)
+                 if ev.sectors else "")
         # ラップのファイルに書き、ベストラップを更新したかを音とアナウンスに使う
         workers = self.workers
         key = self.rx_key(workers[ev.ch]) if ev.ch < len(workers) else f"ch{ev.ch + 1}"
