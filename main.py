@@ -629,7 +629,7 @@ class App:
         if state.get("mark") == mark and state.get("size") == (w, h) and \
                 state.get("ver") == (self.laplog.ver, ui.theme().name, self.endurance_sec(), self.ranking_page()):
             return                          # 何も変わっていない
-        cv2.imshow(RANK_WIN, ui.scanlines(self.ranking_image(state, w, h, False).copy()))
+        cv2.imshow(RANK_WIN, self.ranking_image(state, w, h, False))
         state.update(mark=(state.get("key"), cam.seq if cam else -1, cam is None or cam.no_signal()), size=(w, h),
                      ver=(self.laplog.ver, ui.theme().name, self.endurance_sec(), self.ranking_page()))
 
@@ -685,8 +685,6 @@ class App:
                         col = self.ranking_image(self.rank_column_state, col_w, img.shape[0], True)
                         img = np.hstack([img, col])
                         cv2.line(img, (win_w - col_w, 0), (win_w - col_w, img.shape[0]), ui.theme().line, 2)
-                    if ui.theme().scan:     # cyber の配色: 映像の外に走査線
-                        img = ui.scanlines(img, ui.view_tile_rects(len(self.workers)) if self.workers else ())
                     cv2.imshow(WIN, img)
                 self.update_ranking_window(rank_state)
                 key_ex = cv2.waitKeyEx(15)          # Delete は下位8ビットに入らないので waitKeyEx

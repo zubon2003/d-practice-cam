@@ -324,9 +324,9 @@ Put S1, S2 and S3 gates on the course to time each sector.
 
 ### Cyber theme
 
-- Text uses Orbitron (the stopwatch uses the 7-segment DSEG7), glows cyan, and scan lines are drawn outside the video
+- Text uses Orbitron (the stopwatch uses the 7-segment DSEG7), and glows cyan. Text is a little smaller than in dark
 - The pilot names at the top left of the videos are red, green, blue and yellow from the left (red and green for 2 pilots)
-- The video itself has no scan lines, so gates and markers stay easy to see
+- The fps at the top right of each video is white (yellow or red when it is slow)
 - Press T or change the color theme in the settings to go back to dark or light at any time
 
 ## Troubleshooting

@@ -1270,7 +1270,7 @@ def test_sector_times():
     assert "F1" not in pos and "F1:TARO" not in pos, texts
     assert pos["TARO"][0] < pos["3.50"][0] < pos["60.0 fps"][0], texts                # 左から 名前・時間・FPS
     assert pos["TARO"][1] == pos["3.50"][1] == pos["60.0 fps"][1] < 60, texts           # 一番上の同じ行
-    assert pos["S1 1.00"][1] == pos["S4 -"][1] > 200, texts                           # セクターは一番下
+    assert pos["S1"][1] == pos["1.00"][1] == pos["S4"][1] > 200, texts                           # セクターは一番下
 
     # 設定画面の反映: 変わったときだけ True（受信器を開き直す）
     cfg = Config(os.path.join(tempfile.gettempdir(), "sector_cfg_unused.yaml"))
@@ -1777,7 +1777,8 @@ def test_theme():
         assert ui._text_size("1:15.00", 1.0, 2, font="seg") != ui._text_size("1:15.00", 1.0, 2)
         dot = np.zeros((60, 200, 3), np.uint8)
         ui._text(dot, "TARO", (20, 40), 1.0, (0, 255, 255), 2)
-        assert dot[:, :, 1].max() == 255 and dot[13, :, 1].max() > 0      # 文字の外まで光る
+        top = int(np.where(dot[:, :, 1].max(axis=1) == 255)[0][0])
+        assert dot[top - 3, :, 1].max() > 0                              # 文字の外まで光る
         # パイロット名は左の ch から 赤・緑・青・黄（2人なら赤・緑）
         assert len(ui.THEMES["cyber"].name_colors) == 4 and not ui.THEMES["dark"].name_colors
         colors = []
@@ -1798,13 +1799,9 @@ def test_theme():
             ui._text = orig
         got = dict(colors)
         assert got["AA"] == ui.THEMES["cyber"].name_colors[0] and got["BB"] == ui.THEMES["cyber"].name_colors[1]
-        # 走査線: 映像（keep）は残し、それ以外を3行に1行暗くする
-        img = np.full((30, 40, 3), 200, np.uint8)
-        ui.scanlines(img, [(0, 0, 20, 30)])
-        assert img[0, 30, 0] == 150 and img[1, 30, 0] == 200 and img[0, 10, 0] == 200
-        ui.set_theme("dark")
-        img = np.full((30, 40, 3), 200, np.uint8)
-        assert (ui.scanlines(img) == 200).all()                   # ほかの配色では入れない
+        # 文字はほかの配色より小さめ。fps は正常なら白（遅いときの黄・赤はそのまま）
+        assert ui.THEMES["cyber"].size_k < 1 and ui.THEMES["cyber"].fps_ok == ui.WHITE
+        assert ui.THEMES["dark"].fps_ok == ui.GREEN
     finally:
         ui.set_theme(ui.DEFAULT_THEME)
 

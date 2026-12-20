@@ -1,6 +1,6 @@
 """メイン画面の描画（ch を横に並べ、上に映像、下にタイム）。
 
-配色は dark（濃い地。既定）と light（白い地に黒い文字。日光の下で見やすい）と cyber（シアンの発光と走査線。
+配色は dark（濃い地。既定）と light（白い地に黒い文字。日光の下で見やすい）と cyber（シアンの発光。
 フォントは同梱の Orbitron、ストップウォッチは 7 セグの DSEG7。fonts/）。`display.theme`、T キーで切り替える。
 画面はウィンドウの大きさで描く。上の帯と映像の段は 1280×720 の配置（CANVAS_W/H）で描いて拡大縮小し、
 その下のタイムの一覧は文字の大きさを固定して、ウィンドウの高さに入るだけの行を並べる（set_view）。
@@ -55,7 +55,8 @@ class Theme:
     mark90: tuple       # 90秒の周回数の記録（一覧の周回数とトータル、ランキングの表の名前）
     font: bool = False  # 英数字を同梱のフォント（Orbitron、ストップウォッチは DSEG7）で描く
     glow: bool = False  # 文字の周りをぼかして光らせる（縁取りは半透明の黒）
-    scan: bool = False  # 映像の外に走査線（横縞）を入れる
+    size_k: float = 1.0     # 同梱のフォントの大きさ（putText の大きさに対する倍率）
+    fps_ok: tuple = GREEN   # 映像の右上の fps の、正常（28fps 以上）のときの色
     name_colors: tuple = ()     # 映像の左上のパイロット名の色（左の ch から）。空なら黄色
 
 
@@ -72,7 +73,7 @@ THEMES = {
     "cyber": Theme("cyber", bg=(14, 10, 6), panel=(24, 16, 8), tile=(20, 14, 8), stripe=(34, 24, 12),
                    line=(110, 90, 30), text=(255, 250, 190), sub=(170, 160, 130), accent=(255, 235, 0),
                    good=(120, 235, 60), warn=YELLOW, bad=RED, mark2=(0, 150, 255), mark3=(255, 235, 0),
-                   mark90=(255, 130, 255), font=True, glow=True, scan=True,
+                   mark90=(255, 130, 255), font=True, glow=True, size_k=0.82, fps_ok=WHITE,
                    name_colors=((70, 70, 255), (90, 235, 90), (255, 150, 60), (0, 230, 255))),
 }
 THEME_ORDER = ("dark", "light", "cyber")      # T キーで切り替える順
@@ -150,14 +151,14 @@ def _render_glyphs(path: str, var, s: str, scale: float, size_k: float = 1.0):
 
 
 @functools.lru_cache(maxsize=2048)
-def _theme_glyphs(s: str, scale: float, kind: str):
+def _theme_glyphs(s: str, scale: float, kind: str, size_k: float = 1.0):
     """同梱のフォント（THEME_FONTS[kind]）で描いた s の形。フォントが無い・描けなければ None（putText で描く）。"""
     d = _fonts_dir()
     fn, var, wk = THEME_FONTS.get(kind, THEME_FONTS["text"])
     if not d or not os.path.isfile(os.path.join(d, fn)):
         return None
     try:
-        mask, base = _render_glyphs(os.path.join(d, fn), var, s, scale)
+        mask, base = _render_glyphs(os.path.join(d, fn), var, s, scale, size_k)
         if wk != 1.0:
             mask = cv2.resize(mask, (max(1, round(mask.shape[1] * wk)), mask.shape[0]), interpolation=cv2.INTER_AREA)
         return mask, base
@@ -196,7 +197,7 @@ def _glyphs(s, scale, thick, font):
     if _needs_ja(s):
         return _ja_glyphs(s, round(scale, 3), thick >= 2)
     if _theme.font:
-        return _theme_glyphs(s, round(scale, 3), font or "text")
+        return _theme_glyphs(s, round(scale, 3), font or "text", _theme.size_k)
     return None
 
 
@@ -618,7 +619,7 @@ def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measur
     # 右: 取り込み・検出のフレームレート（28fps以上は緑、20fps以下は赤、その間は黄色）
     fps_v = 0.0 if no_signal else fps
     fps_s = f"{fps_v:.1f} fps"
-    fps_color = GREEN if fps_v >= 28 else (RED if fps_v <= 20 else YELLOW)
+    fps_color = _theme.fps_ok if fps_v >= 28 else (RED if fps_v <= 20 else YELLOW)
     fs = 0.55 * scale / 0.8
     fw_, _ = _text_size(fps_s, fs, 2)
     right = x + w - 10 - fw_            # これより左に、ストップウォッチと名前を置く
@@ -652,10 +653,12 @@ def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measur
         _shade(canvas, x + 1, ty - th - 7, x + w - 1, y + h - 1)
         # 区間ごとに色を変える（全体ベストは紫、自己ベストは緑）
         sx_ = x + 12
-        gap = _text_size("  ", ss, 2)[0]
+        gap = max(8, round(ss * 28))      # 区間の間（"S1" と秒数の間はその半分）
         for part, color in zip(sector_parts(sectors), sector_colors(sectors, pilot or band, sector_rows)):
-            _text(canvas, part, (sx_, ty), ss, color, 2)
-            sx_ += _text_size(part, ss, 2)[0] + gap
+            for word in part.split(" "):    # "S1" と秒数は分けて描く（横を縮めたフォントでは空白が細く、くっつく）
+                _text(canvas, word, (sx_, ty), ss, color, 2)
+                sx_ += _text_size(word, ss, 2)[0] + gap // 2
+            sx_ += gap // 2
     cv2.rectangle(canvas, (x, y), (x + w - 1, y + h - 1), _theme.line, 1)
 
 
@@ -777,18 +780,6 @@ def render(workers, measuring, started_at, fb_status, fb_pending, root, message=
         entries, scroll, total, *sel = entries
         draw_lap_list(out, lrect, list(entries), best_walls, scroll, total, sel[0] if sel else None, marks)
     return out
-
-
-def scanlines(img, keep=(), step: int = 3):
-    """cyber の配色のとき、step 行に1行を暗くする（走査線）。keep の (x, y, w, h)（映像）はそのまま残す。"""
-    if not _theme.scan:
-        return img
-    saved = [(x, y, img[y:y + h, x:x + w].copy()) for x, y, w, h in keep]
-    rows = img[::step]
-    rows -= rows >> 2           # 0.75 倍（速いように整数で）
-    for x, y, part in saved:
-        img[y:y + part.shape[0], x:x + part.shape[1]] = part
-    return img
 
 
 def version_str(version: str) -> str:
