@@ -1,6 +1,7 @@
 """メイン画面の描画（ch を横に並べ、上に映像、下にタイム）。
 
-配色は dark（濃い地。既定）と light（白い地に黒い文字。日光の下で見やすい）。`display.theme`、T キーで切り替える。
+配色は dark（濃い地。既定）と light（白い地に黒い文字。日光の下で見やすい）と cyber（シアンの発光と走査線。
+フォントは同梱の Orbitron、ストップウォッチは 7 セグの DSEG7。fonts/）。`display.theme`、T キーで切り替える。
 画面はウィンドウの大きさで描く。上の帯と映像の段は 1280×720 の配置（CANVAS_W/H）で描いて拡大縮小し、
 その下のタイムの一覧は文字の大きさを固定して、ウィンドウの高さに入るだけの行を並べる（set_view）。
 映像に重ねる文字（バンド名・FPS・タイマー）は黒い縁取りで描くので、どちらの配色でも同じ色。
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 import time
 from dataclasses import dataclass
 
@@ -51,6 +53,10 @@ class Theme:
     mark2: tuple        # 2周連続の記録（一覧の縦線、ランキングの表の名前）
     mark3: tuple        # 3周連続の記録（一覧の縦線、ランキングの表の名前）
     mark90: tuple       # 90秒の周回数の記録（一覧の周回数とトータル、ランキングの表の名前）
+    font: bool = False  # 英数字を同梱のフォント（Orbitron、ストップウォッチは DSEG7）で描く
+    glow: bool = False  # 文字の周りをぼかして光らせる（縁取りは半透明の黒）
+    scan: bool = False  # 映像の外に走査線（横縞）を入れる
+    name_colors: tuple = ()     # 映像の左上のパイロット名の色（左の ch から）。空なら黄色
 
 
 THEMES = {
@@ -62,7 +68,14 @@ THEMES = {
                    stripe=(228, 228, 228), line=(110, 110, 110), text=BLACK, sub=(70, 70, 70),
                    accent=(150, 50, 0), good=(0, 130, 0), warn=(0, 100, 200), bad=(0, 0, 200),
                    mark2=(0, 90, 190), mark3=(170, 120, 0), mark90=(170, 0, 170)),
+    # ドラマのコンピューター画面のような配色。文字はシアンで光らせ、パイロット名は左から赤・緑・青・黄
+    "cyber": Theme("cyber", bg=(14, 10, 6), panel=(24, 16, 8), tile=(20, 14, 8), stripe=(34, 24, 12),
+                   line=(110, 90, 30), text=(255, 250, 190), sub=(170, 160, 130), accent=(255, 235, 0),
+                   good=(120, 235, 60), warn=YELLOW, bad=RED, mark2=(0, 150, 255), mark3=(255, 235, 0),
+                   mark90=(255, 130, 255), font=True, glow=True, scan=True,
+                   name_colors=((70, 70, 255), (90, 235, 90), (255, 150, 60), (0, 230, 255))),
 }
+THEME_ORDER = ("dark", "light", "cyber")      # T キーで切り替える順
 DEFAULT_THEME = "dark"
 _theme = THEMES[DEFAULT_THEME]
 
@@ -87,6 +100,69 @@ JA_FONTS = tuple((os.path.join(_FONT_DIR, r), os.path.join(_FONT_DIR, b)) for r,
         ("ヒラギノ角ゴシック W3.ttc", "ヒラギノ角ゴシック W6.ttc"),          # Mac
         ("Hiragino Sans GB.ttc", "Hiragino Sans GB.ttc")))
 JA_SIZE = 1.0           # 日本語フォントの英大文字の高さを、putText の英大文字の高さの何倍にするか
+# cyber の配色で使う同梱のフォント（fonts/。どちらも SIL Open Font License）。(ファイル, 可変フォントの太さ)
+# (ファイル, 可変フォントの太さ, 横の縮め方)。Orbitron は横に広いので、名前が切れないよう横を縮める
+THEME_FONTS = {"text": ("Orbitron.ttf", "Bold", 0.78), "seg": ("DSEG7Classic-Bold.ttf", None, 1.0)}
+GLOW_SIGMA = 3.0        # 発光のぼかしの大きさ（画素）
+GLOW_K = 0.9            # 発光の強さ
+
+
+def _fonts_dir():
+    """同梱のフォントの場所（exe の中、またはソースの fonts/）。"""
+    for d in (getattr(sys, "_MEIPASS", None), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+        if d and os.path.isdir(os.path.join(d, "fonts")):
+            return os.path.join(d, "fonts")
+    return None
+
+
+@functools.lru_cache(maxsize=64)
+def _cap_px(scale: float) -> float:
+    """putText が実際に描く "H" の高さ（画素。getTextSize の高さより低い）。"""
+    m = np.zeros((int(60 * scale) + 20, int(60 * scale) + 20), np.uint8)
+    cv2.putText(m, "H", (5, m.shape[0] - 10), FONT, scale, 255, 1, cv2.LINE_AA)
+    ys = np.where(m.max(axis=1) > 96)[0]
+    return (ys.max() - ys.min() + 1) if len(ys) else cv2.getTextSize("H", FONT, scale, 1)[0][1] * 0.75
+
+
+@functools.lru_cache(maxsize=32)
+def _ttf(path: str, size: int, var):
+    from PIL import ImageFont
+    f = ImageFont.truetype(path, size)
+    if var:
+        try:
+            f.set_variation_by_name(var)
+        except Exception:       # 可変フォントでない・FreeType が古い
+            pass
+    return f
+
+
+def _render_glyphs(path: str, var, s: str, scale: float, size_k: float = 1.0):
+    """フォント path で s を描いた形（0〜255 のマスク）と、マスクの中のベースラインの高さ。
+    英大文字の高さを putText の scale のときと揃える。"""
+    from PIL import Image, ImageDraw
+    unit = _ttf(path, 100, var).getbbox("H", anchor="ls")
+    font = _ttf(path, max(8, int(round(_cap_px(scale) * size_k * 100 / max(1, -unit[1])))), var)
+    l, t, r, b = font.getbbox(s, anchor="ls")
+    w, h = max(1, r - min(l, 0)), max(1, b - t)
+    im = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(im).text((-min(l, 0), -t), s, fill=255, font=font, anchor="ls")
+    return np.array(im), -t
+
+
+@functools.lru_cache(maxsize=2048)
+def _theme_glyphs(s: str, scale: float, kind: str):
+    """同梱のフォント（THEME_FONTS[kind]）で描いた s の形。フォントが無い・描けなければ None（putText で描く）。"""
+    d = _fonts_dir()
+    fn, var, wk = THEME_FONTS.get(kind, THEME_FONTS["text"])
+    if not d or not os.path.isfile(os.path.join(d, fn)):
+        return None
+    try:
+        mask, base = _render_glyphs(os.path.join(d, fn), var, s, scale)
+        if wk != 1.0:
+            mask = cv2.resize(mask, (max(1, round(mask.shape[1] * wk)), mask.shape[0]), interpolation=cv2.INTER_AREA)
+        return mask, base
+    except Exception:
+        return None
 
 
 @functools.lru_cache(maxsize=1)
@@ -105,20 +181,7 @@ def _ja_glyphs(s: str, scale: float, bold: bool):
     if not paths:
         return None
     try:
-        from PIL import Image, ImageDraw, ImageFont
-        # putText が実際に描く "H" の高さ（getTextSize の高さより低い）に、フォントの "H" の高さを合わせる
-        m = np.zeros((int(60 * scale) + 20, int(60 * scale) + 20), np.uint8)
-        cv2.putText(m, "H", (5, m.shape[0] - 10), FONT, scale, 255, 1, cv2.LINE_AA)
-        ys = np.where(m.max(axis=1) > 96)[0]
-        cap = (ys.max() - ys.min() + 1) if len(ys) else cv2.getTextSize("H", FONT, scale, 1)[0][1] * 0.75
-        path = paths[1] if bold else paths[0]
-        unit = ImageFont.truetype(path, 100).getbbox("H", anchor="ls")
-        font = ImageFont.truetype(path, max(8, int(round(cap * JA_SIZE * 100 / max(1, -unit[1])))))
-        l, t, r, b = font.getbbox(s, anchor="ls")
-        w, h = max(1, r - min(l, 0)), max(1, b - t)
-        im = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(im).text((-min(l, 0), -t), s, fill=255, font=font, anchor="ls")
-        return np.array(im), -t
+        return _render_glyphs(paths[1] if bold else paths[0], None, s, scale, JA_SIZE)
     except Exception:           # Pillow が無い・フォントが壊れているなど
         return None
 
@@ -127,15 +190,27 @@ def _needs_ja(s: str) -> bool:
     return not s.isascii()
 
 
-def _text(img, s, org, scale, color, thick=2, outline=True, outline_px=2):
+def _glyphs(s, scale, thick, font):
+    """putText 以外で描く文字の形。日本語を含む文字は日本語フォント、cyber の配色の英数字は同梱のフォント。
+    putText で描くなら None。"""
+    if _needs_ja(s):
+        return _ja_glyphs(s, round(scale, 3), thick >= 2)
+    if _theme.font:
+        return _theme_glyphs(s, round(scale, 3), font or "text")
+    return None
+
+
+def _text(img, s, org, scale, color, thick=2, outline=True, outline_px=2, font=None):
     """outline なら文字の周りを outline_px 画素の黒で縁取る（映像の上でも読めるように）。
     OpenCV 5 の putText は thickness を上げても線が太くならないので、文字の形を膨らませて黒く塗る。
-    日本語を含む文字は日本語フォントで描く（フォントが無ければ英数字以外を ? にする）。"""
+    日本語を含む文字は日本語フォントで描く（フォントが無ければ英数字以外を ? にする）。
+    font="seg" は cyber の配色のときにストップウォッチを 7 セグのフォントで描く（ほかの配色では無視）。
+    cyber の配色では文字を光らせる。"""
+    g = _glyphs(s, scale, thick, font)
+    if g is not None:
+        _paste_glyphs(img, g, org, color, outline_px if outline else 0, _theme.glow)
+        return
     if _needs_ja(s):
-        g = _ja_glyphs(s, round(scale, 3), thick >= 2)
-        if g is not None:
-            _paste_glyphs(img, g, org, color, outline_px if outline else 0)
-            return
         s = ascii_text(s)
     if outline and outline_px > 0:
         (tw, th), base = cv2.getTextSize(s, FONT, scale, thick)
@@ -150,32 +225,64 @@ def _text(img, s, org, scale, color, thick=2, outline=True, outline_px=2):
     cv2.putText(img, s, org, FONT, scale, color, thick, cv2.LINE_AA)
 
 
-def _paste_glyphs(img, glyphs, org, color, outline_px=0):
-    """_ja_glyphs の形を、ベースラインが org の高さになるように color で塗る（outline_px なら黒で縁取る）。"""
+def _paste_glyphs(img, glyphs, org, color, outline_px=0, glow=False):
+    """_ja_glyphs の形を、ベースラインが org の高さになるように color で塗る（outline_px なら黒で縁取る）。
+    glow なら縁取りを半透明の黒にし、文字の周りをぼかした color で光らせる。"""
     mask, base = glyphs
     r = int(outline_px)
-    if r:
-        mask = cv2.copyMakeBorder(mask, r, r, r, r, cv2.BORDER_CONSTANT, value=0)
-        base += r
-    x0, y0 = org[0] - r, org[1] - base
+    pad = max(r, int(GLOW_SIGMA * 3) if glow else 0)
+    if pad:
+        mask = cv2.copyMakeBorder(mask, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
+        base += pad
+    x0, y0 = org[0] - pad, org[1] - base
     h, w = mask.shape
     ix0, iy0, ix1, iy1 = max(0, x0), max(0, y0), min(img.shape[1], x0 + w), min(img.shape[0], y0 + h)
     if ix1 <= ix0 or iy1 <= iy0:
         return
     m = mask[iy0 - y0:iy1 - y0, ix0 - x0:ix1 - x0]
     roi = img[iy0:iy1, ix0:ix1]
+    if not glow:
+        if r:
+            edge = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+            roi[edge > 96] = BLACK
+        a = (m.astype(np.float32) / 255.0)[..., None]
+        roi[:] = (roi * (1 - a) + np.array(color, np.float32) * a).astype(np.uint8)
+        return
+    mul, add = _glow_maps(glyphs[0], r, pad)
+    sl = (slice(iy0 - y0, iy1 - y0), slice(ix0 - x0, ix1 - x0))
+    out = roi * mul[sl] + add[sl] * np.array(color, np.float32)
+    roi[:] = np.minimum(out, 255).astype(np.uint8)
+
+
+_glow_cache: dict = {}
+
+
+def _glow_maps(mask, r, pad):
+    """発光して描くときの、元の色に掛ける値と文字の色に掛ける値（どちらも HxWx1）。文字ごとに一度だけ作る。
+    映像の上でも読めるよう文字の周りを少し暗くし（r）、ぼかした文字の色で光らせ、文字そのものは文字の色。"""
+    key = (id(mask), r, pad)
+    hit = _glow_cache.get(key)
+    if hit is not None and hit[0] is mask:
+        return hit[1], hit[2]
+    m = cv2.copyMakeBorder(mask, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0) if pad else mask
+    a = m.astype(np.float32) / 255.0
+    mul = 1 - a
     if r:
         edge = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
-        roi[edge > 96] = BLACK
-    a = (m.astype(np.float32) / 255.0)[..., None]
-    roi[:] = (roi * (1 - a) + np.array(color, np.float32) * a).astype(np.uint8)
+        mul *= 1 - edge.astype(np.float32) / 255.0 * 0.6
+    g = cv2.GaussianBlur(m, (0, 0), GLOW_SIGMA).astype(np.float32) / 255.0 * GLOW_K
+    add = g * (1 - a) + a
+    if len(_glow_cache) > 4096:
+        _glow_cache.clear()
+    _glow_cache[key] = (mask, mul[..., None], add[..., None])
+    return mul[..., None], add[..., None]
 
 
-def _text_size(s, scale, thick=2):
+def _text_size(s, scale, thick=2, font=None):
+    g = _glyphs(s, scale, thick, font)
+    if g is not None:
+        return g[0].shape[1], g[1]
     if _needs_ja(s):
-        g = _ja_glyphs(s, round(scale, 3), thick >= 2)
-        if g is not None:
-            return g[0].shape[1], g[1]
         s = ascii_text(s)
     (w, h), _ = cv2.getTextSize(s, FONT, scale, thick)
     return w, h
@@ -473,7 +580,7 @@ def _shade(canvas, x0, y0, x1, y1, k: float = 0.45) -> None:
 
 
 def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measuring, fps=0.0,
-              pilot=None, qr_pts=None, now=None, sectors=None, aspect=None, sector_rows=None):
+              pilot=None, qr_pts=None, now=None, sectors=None, aspect=None, sector_rows=None, name_color=None):
     """1ch 分の映像。一番上の行に「パイロット名（バンド名）  ストップウォッチ  FPS」、
     sectors（セクタータイムを測っているとき、S1〜S4）は一番下に1行で出す。
     last_pass は最後に数えた通過（起点を含む）の time.monotonic()。ストップウォッチはそこからの経過時間（計測中だけ）。
@@ -522,9 +629,9 @@ def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measur
         timer_s = format_elapsed(None if last_pass is None else now - last_pass)
         ts = scale * 0.8                # 名前が縮まないよう、名前より小さめ
         # 数字の幅で文字が左右に揺れないよう、全部 0 にしたときの幅で左端を決める
-        tw, _ = _text_size("".join("0" if c.isdigit() else c for c in timer_s), ts, 2)
+        tw, _ = _text_size("".join("0" if c.isdigit() else c for c in timer_s), ts, 2, font="seg")
         right -= tw + 12
-        _text(canvas, timer_s, (right, base), ts, WHITE, 2, outline_px=max(2, round(scale * 2.5)))
+        _text(canvas, timer_s, (right, base), ts, WHITE, 2, outline_px=max(2, round(scale * 2.5)), font="seg")
     # 左: パイロット名（QR・マーカーで読んだ名前。ラップはこの名前で送る）。読んでいなければバンド名
     label = pilot or band
     room = right - 10 - (x + 12)
@@ -533,7 +640,7 @@ def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measur
         ls *= 0.9
     while len(label) > 1 and _text_size(label, ls, 3)[0] > room:     # それでも入らなければ後ろを切る
         label = label[:-1]
-    _text(canvas, label, (x + 12, base), ls, YELLOW, 3)
+    _text(canvas, label, (x + 12, base), ls, name_color or YELLOW, 3)
     # 一番下: セクタータイム（走っている途中は通った S まで、通る前は直前のラップ）
     if sectors is not None:
         st = sector_text(sectors)
@@ -647,12 +754,13 @@ def render(workers, measuring, started_at, fb_status, fb_pending, root, message=
         return canvas
     n = len(workers)
     lap_lists = lap_lists or [((), 0, 0, None)] * n
-    for w, rect in zip(workers, tile_rects(n)):
+    names = _theme.name_colors
+    for i, (w, rect) in enumerate(zip(workers, tile_rects(n))):
         frame, det, _, last_pass, fps, pilot, qr_pts = w.snapshot()
         draw_tile(canvas, rect, w.band, frame, det, w.no_signal, last_pass, measuring, fps,
                   pilot, qr_pts, sectors=w.sector_display() if hasattr(w, "sector_display") else None,
                   aspect=QUAD_ASPECT if hasattr(getattr(w, "source", None), "quad") else None,
-                  sector_rows=sector_rows)
+                  sector_rows=sector_rows, name_color=names[i % len(names)] if names else None)
     if not measuring:
         draw_standby_banner(canvas, n, version)
     top = canvas[:BAR_H + _video_h(n)]
@@ -669,6 +777,18 @@ def render(workers, measuring, started_at, fb_status, fb_pending, root, message=
         entries, scroll, total, *sel = entries
         draw_lap_list(out, lrect, list(entries), best_walls, scroll, total, sel[0] if sel else None, marks)
     return out
+
+
+def scanlines(img, keep=(), step: int = 3):
+    """cyber の配色のとき、step 行に1行を暗くする（走査線）。keep の (x, y, w, h)（映像）はそのまま残す。"""
+    if not _theme.scan:
+        return img
+    saved = [(x, y, img[y:y + h, x:x + w].copy()) for x, y, w, h in keep]
+    rows = img[::step]
+    rows -= rows >> 2           # 0.75 倍（速いように整数で）
+    for x, y, part in saved:
+        img[y:y + part.shape[0], x:x + part.shape[1]] = part
+    return img
 
 
 def version_str(version: str) -> str:

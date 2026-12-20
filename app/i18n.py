@@ -75,6 +75,7 @@ JA = {
     "Color theme (T key)": "配色（T キー）",
     "Dark": "ダーク",
     "Light (for sunlight)": "ライト（日光の下向け）",
+    "Cyber": "サイバー",
     "Receiver device names (comma separated)": "受信器のデバイス名（カンマ区切り）",
     "Use an HDMI 4-in-1 receiver (2x2 split, through an HDMI capture)":
         "HDMI の 4 in 1 受信器を使う（2×2 の4分割、HDMI キャプチャ経由）",

@@ -285,7 +285,7 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
         elif key in ("marker_type", "theme", "language", "quad_fps"):
             # 言語の名前は、その言語で書く（どちらの言語の画面からでも選べるように）
             choices = {"marker_type": (("FpvGateMarker (FGM)", "fgm"), ("ArUco", "aruco")),
-                       "theme": ((tr("Dark"), "dark"), (tr("Light (for sunlight)"), "light")),
+                       "theme": ((tr("Dark"), "dark"), (tr("Light (for sunlight)"), "light"), (tr("Cyber"), "cyber")),
                        "language": (("English", "en"), ("日本語", "ja")),
                        "quad_fps": (("30 fps", "30"), ("60 fps", "60"))}[key]
             mf = ttk.Frame(g)
@@ -669,7 +669,7 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
                 "credentials": gvars["credentials"].get().strip() if has_fb else fb.get("credentials", ""),
                 "no_video_clear_ms": _num(gvars["no_video_clear_ms"].get(), float),
                 "laprf_enabled": bool(gvars["laprf_enabled"].get()),
-                "theme": "light" if gvars["theme"].get() == "light" else "dark",
+                "theme": gvars["theme"].get() if gvars["theme"].get() in ("light", "cyber") else "dark",
                 "language": "ja" if gvars["language"].get() == "ja" else "en",
                 "rank_camera": rank_camera_values(),
                 "ranking_in_main": bool(gvars["ranking_in_main"].get()),

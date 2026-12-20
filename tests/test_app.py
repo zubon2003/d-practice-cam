@@ -1760,7 +1760,7 @@ def test_theme():
     from app import ui
     try:
         assert ui.DEFAULT_THEME == "dark" and ui.set_theme("unknown").name == "dark"
-        for name in ("light", "dark"):
+        for name in ("light", "dark", "cyber"):
             t = ui.set_theme(name)
             img = ui.render([], False, 0, "OK", 0, "x", fb_local=True)
             assert tuple(img[ui.CANVAS_H - 5, 5]) == t.bg and tuple(img[5, 5]) == t.panel
@@ -1768,6 +1768,43 @@ def test_theme():
         light, dark = ui.THEMES["light"], ui.THEMES["dark"]
         assert sum(light.bg) > 700 and sum(light.text) < 50          # 白い地に黒い文字
         assert sum(dark.bg) < 100 and sum(dark.text) > 700
+        assert ui.THEME_ORDER == ("dark", "light", "cyber")          # T キーの順（dark に戻れる）
+        # cyber: 同梱のフォント（Orbitron、ストップウォッチは DSEG7）で描き、光らせる。ほかの配色では putText のまま
+        assert ui._theme_glyphs("TARO", 1.0, "text") is not None and ui._theme_glyphs("1:15.00", 1.0, "seg") is not None
+        ui.set_theme("dark")
+        assert ui._glyphs("TARO", 1.0, 2, None) is None and ui._glyphs("TARO", 1.0, 2, "seg") is None
+        ui.set_theme("cyber")
+        assert ui._text_size("1:15.00", 1.0, 2, font="seg") != ui._text_size("1:15.00", 1.0, 2)
+        dot = np.zeros((60, 200, 3), np.uint8)
+        ui._text(dot, "TARO", (20, 40), 1.0, (0, 255, 255), 2)
+        assert dot[:, :, 1].max() == 255 and dot[13, :, 1].max() > 0      # 文字の外まで光る
+        # パイロット名は左の ch から 赤・緑・青・黄（2人なら赤・緑）
+        assert len(ui.THEMES["cyber"].name_colors) == 4 and not ui.THEMES["dark"].name_colors
+        colors = []
+        orig = ui._text
+        ui._text = lambda img, s, org, scale, color, *a, **k: colors.append((s, color))
+        try:
+            class W:
+                band, no_signal = "F1", False
+                def __init__(self, p):
+                    self.p = p
+                def snapshot(self):
+                    return None, ui_det, None, None, 0.0, self.p, None
+            from app.laptimer import Detection
+            ui_det = Detection(False)
+            ui.set_view(1280, 720, 2)
+            ui.render([W("AA"), W("BB")], True, 0, "OK", 0, "x", fb_local=True)
+        finally:
+            ui._text = orig
+        got = dict(colors)
+        assert got["AA"] == ui.THEMES["cyber"].name_colors[0] and got["BB"] == ui.THEMES["cyber"].name_colors[1]
+        # 走査線: 映像（keep）は残し、それ以外を3行に1行暗くする
+        img = np.full((30, 40, 3), 200, np.uint8)
+        ui.scanlines(img, [(0, 0, 20, 30)])
+        assert img[0, 30, 0] == 150 and img[1, 30, 0] == 200 and img[0, 10, 0] == 200
+        ui.set_theme("dark")
+        img = np.full((30, 40, 3), 200, np.uint8)
+        assert (ui.scanlines(img) == 200).all()                   # ほかの配色では入れない
     finally:
         ui.set_theme(ui.DEFAULT_THEME)
 

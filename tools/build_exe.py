@@ -109,6 +109,7 @@ LICENSE_README = """d-practice-cam に同梱しているソフトウェアのラ
   （pyinstaller/COPYING.txt の「Bootloader Exception」）。
 - Microsoft Visual C++ ランタイム（VCRUNTIME140.dll など）は Microsoft の再配布可能なファイルです。
 - 効果音（sound/lap.wav・bestlap.wav・errorlap.wav・boot.wav・sector.wav）は、このアプリのために tools/make_sounds.py で作った音です。
+- 同梱のフォント（cyber の配色で使う。_internal/fonts/）は SIL Open Font License 1.1 です: Orbitron（fonts/Orbitron-OFL.txt）、DSEG7（fonts/DSEG-LICENSE.txt）。
 - 日本語版の voicevox/ には VOICEVOX CORE の部品が入っています（日本語のアナウンスの声とパイロットの名前を
   VOICEVOX の声で作るため）。
   VOICEVOX ONNX Runtime（voicevox/onnxruntime/TERMS.txt、third-party-notices.html）、
@@ -354,6 +355,8 @@ def build(dist: str, public: bool, firebase: bool = True) -> str:
             # FGM（fpv-gate-marker）を pip install -e で入れているときにも見つかるよう、場所を教える
             "--paths", FGM_DIR,
             "--hidden-import", "fgm",
+            # cyber の配色のフォント（OFL。ライセンス文も一緒に入れる）
+            "--add-data", f"{os.path.join(ROOT, 'fonts')}{os.pathsep}fonts",
         ] + ([] if firebase else ["--exclude-module", "firebase_admin", "--exclude-module", "app.firebase_sync"]))
     finally:
         os.remove(BUILD_VERSION_PY)

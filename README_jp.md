@@ -156,7 +156,7 @@ Mac 版（`d-practice-cam_mac_YYYYMMDD.zip`）は、GitHub Actions の Mac で�
 | K | ランキングを出す / 隠す（メイン画面の右の列、または別ウィンドウ） |
 | C | ランキングのカメラの比較明合成の残像を消す |
 | ラップの行をクリック → Delete | そのラップを無効にする / 戻す（ミス計測。計測中もできる） |
-| T | 配色の切り替え: ダーク（既定）/ 明るい配色（日光の下で見やすい） |
+| T | 配色の切り替え: ダーク（既定）→ 明るい配色（日光の下で見やすい）→ サイバー → ダーク |
 | F | 全画面（Esc で戻る） |
 | R | 受信器を探し直す（待機中のみ。ふだんは自動） |
 | Q | 終了（終了してよいか確認が出ます。ウィンドウの×でも同じです。Esc では終了しません） |
@@ -254,7 +254,7 @@ ch はこのアプリで設定したバンドを使います。相手のソフ�
 | --- | --- | --- |
 | この画面の言語 | English | 設定画面などの言語（English / 日本語）。日本語版は日本語 |
 | CH1〜CH4 のバンド | | 各 ch のバンド（1〜4 キー・映像クリックでも変えられます） |
-| 配色（T キー） | ダーク | 配色。ライトは白い地で日光の下でも読みやすい |
+| 配色（T キー） | ダーク | 配色。ライトは白い地で日光の下でも読みやすい。サイバーはドラマのコンピューター画面のような見た目（下を見てください） |
 | 受信器のデバイス名 | | 受信器として使う映像デバイスの名前（カンマ区切り、名前の一部でよい） |
 | HDMI の 4 in 1 受信器を使う | オフ | 2×2 の4分割の映像を HDMI キャプチャで取り込み、4 つの ch に分ける（[HDMI の 4 in 1 受信器を使う](#hdmi-の-4-in-1-受信器を使う)） |
 | HDMI キャプチャのデバイス名 | USB Video, USB3.0 Video, HDMI, Capture | 4 in 1 受信器の映像を取り込む HDMI キャプチャの名前（カンマ区切り、名前の一部でよい）。最初に見つかった1台を使う |
@@ -323,6 +323,13 @@ ch はこのアプリで設定したバンドを使います。相手のソフ�
 - オンの間は「全般」のマーカーの種類は使いません。オフにすると、いつも通りの画面と測り方に戻ります
 - 区間のタイムは `laps/laps.jsonl` のラップの行に `sectors` として残ります（ログにも `sectors 3.10 / 2.85 / …` と出ます）
 
+### サイバーの配色
+
+- 文字を Orbitron（ストップウォッチは 7 セグの DSEG7）にし、シアンで光らせ、映像の外に走査線（横縞）を入れます
+- 映像の左上のパイロット名は、左の ch から赤・緑・青・黄です（2人なら赤・緑）
+- 映像には走査線を入れません（ゲートやマーカーが見にくくならないように）
+- T キーか設定の「配色」で、いつでもダーク・ライトに戻せます
+
 ## 困ったとき
 
 - **バージョン**: exe を作った日付です（例: `20261110`）。ウィンドウのタイトル、待機中の帯の右下、ログの最初に出ます。問い合わせのときは添えてください
@@ -345,6 +352,7 @@ ch はこのアプリで設定したバンドを使います。相手のソフ�
 - 日本語アナウンスの声（日本語版でアプリが作る `sound\voice\` とパイロットの名前の wav）: VOICEVOX:四国めたん
 - 日本語版の `voicevox\` には VOICEVOX の音声合成の部品が入っています（[VOICEVOX CORE](https://github.com/VOICEVOX/voicevox_core) は MIT ライセンス）。VOICEVOX ONNX Runtime と VOICEVOX 音声モデルの利用規約は `voicevox\onnxruntime\TERMS.txt` と `voicevox\models\TERMS.txt`、Open JTalk の辞書のライセンスは `voicevox\dict\open_jtalk_dic_utf_8-1.11\COPYING` にあります。作った声を使うときは「VOICEVOX:四国めたん」のクレジットを書いてください
 - 効果音（`sound\lap.wav`・`bestlap.wav`・`errorlap.wav`・`boot.wav`・`sector.wav`）: このアプリのために作った音です（アプリと同じ扱いで使えます）
+- サイバーの配色のフォント（exe の隣の `_internal\fonts\`）: [Orbitron](https://github.com/theleagueof/orbitron)（The Orbitron Project Authors）と [DSEG](https://github.com/keshikan/DSEG)（keshikan）。どちらも SIL Open Font License 1.1 です（`fonts\Orbitron-OFL.txt`・`fonts\DSEG-LICENSE.txt`）
 
 ## 開発者向け
 

@@ -42,7 +42,7 @@ BUNDLE_ID = "io.github.d-practice-cam"
 CAMERA_USAGE = "Reads the FPV receivers and the course camera (video capture devices) to time laps."
 # .app に入れるもの（初めて起動したときに書類フォルダへコピーする。main.MAC_SEED と合わせる）
 DATA = [(os.path.join("sound", fn), "sound") for fn in bx.PUBLIC_SOUNDS] + [
-    ("README.md", "."), ("README_jp.md", "."), ("LICENSE", "."), ("pilot.example.yaml", "."),
+    ("README.md", "."), ("README_jp.md", "."), ("LICENSE", "."), ("pilot.example.yaml", "."), ("fonts", "fonts"),
     (os.path.join("docs", "images"), os.path.join("docs", "images")),
 ]
 MAC_TOP_PACKAGES = ["opencv-contrib-python", "numpy", "PyYAML", "firebase-admin", "cv2-enumerate-cameras",
@@ -62,6 +62,7 @@ LICENSE_README = """d-practice-cam（Mac 版）に同梱しているソフトウ
 - PyInstaller の起動部分は GPL ですが、例外条項により、PyInstaller で作ったアプリは自由なライセンスで配れます
   （pyinstaller/COPYING.txt の「Bootloader Exception」）。
 - 効果音（sound/lap.wav・bestlap.wav・errorlap.wav・boot.wav・sector.wav）は、このアプリのために tools/make_sounds.py で作った音です。
+- 同梱のフォント（cyber の配色で使う。.app の中）は SIL Open Font License 1.1 です: Orbitron（fonts/Orbitron-OFL.txt）、DSEG7（fonts/DSEG-LICENSE.txt）。
 """
 
 

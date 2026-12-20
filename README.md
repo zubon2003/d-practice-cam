@@ -157,7 +157,7 @@ The lap stays in the list, grayed out and crossed through, and is left out of th
 | K | Show / hide the ranking (right column of the main window, or a separate window) |
 | C | Clear the light trails of the ranking camera (lighten composite) |
 | Click a lap, then Delete | Mark that lap as wrong / bring it back (works while timing too) |
-| T | Switch the colors: dark (the default) / light (easy to read in sunlight) |
+| T | Switch the colors: dark (the default) → light (easy to read in sunlight) → cyber → dark |
 | F | Full screen (Esc to exit) |
 | R | Search for receivers again (standby only; normally automatic) |
 | Q | Quit (asks first; the window's close button asks too. Esc does not quit) |
@@ -253,7 +253,7 @@ The settings dialog can be shown in English or Japanese (`Language of this windo
 | --- | --- | --- |
 | `Language of this window` | English | Language of the settings dialog and other dialogs (English / Japanese) |
 | `CH1 band` to `CH4 band` | | Band of each channel (you can also change it with keys 1-4 or by clicking the video) |
-| `Color theme (T key)` | Dark | Color theme. Light uses a white background that is easier to read in sunlight |
+| `Color theme (T key)` | Dark | Color theme. Light uses a white background that is easier to read in sunlight. Cyber looks like a computer screen in a TV drama (see below) |
 | `Receiver device names` | | Names of video devices to use as receivers (comma separated; part of the name is enough) |
 | `Use an HDMI 4-in-1 receiver` | Off | Read a 2x2 split video through an HDMI capture and split it into 4 channels ([Using an HDMI 4-in-1 receiver](#using-an-hdmi-4-in-1-receiver)) |
 | `HDMI capture device names` | USB Video, USB3.0 Video, HDMI, Capture | Names of the HDMI capture that reads the 4-in-1 receiver (comma separated; part of the name is enough). The first one found is used |
@@ -322,6 +322,13 @@ Put S1, S2 and S3 gates on the course to time each sector.
 - While it is on, the marker type in General is not used. Turn it off to go back to the usual window and timing
 - Sector times are saved as `sectors` in the lap lines of `laps/laps.jsonl` (and logged as `sectors 3.10 / 2.85 / ...`)
 
+### Cyber theme
+
+- Text uses Orbitron (the stopwatch uses the 7-segment DSEG7), glows cyan, and scan lines are drawn outside the video
+- The pilot names at the top left of the videos are red, green, blue and yellow from the left (red and green for 2 pilots)
+- The video itself has no scan lines, so gates and markers stay easy to see
+- Press T or change the color theme in the settings to go back to dark or light at any time
+
 ## Troubleshooting
 
 - **Version**: The version is the build date (for example `20261110`). It appears in the window title, at the bottom right of the standby banner, and at the top of the log. Please include it when you report a problem.
@@ -344,6 +351,7 @@ Put S1, S2 and S3 gates on the course to time each sector.
 - Japanese announcement voice (`sound\voice\` and the pilot name wav files that the Japanese version makes): VOICEVOX:四国めたん
 - `voicevox\` of the Japanese version has the VOICEVOX speech synthesis parts ([VOICEVOX CORE](https://github.com/VOICEVOX/voicevox_core) is under the MIT License). The terms of VOICEVOX ONNX Runtime and the VOICEVOX voice model are in `voicevox\onnxruntime\TERMS.txt` and `voicevox\models\TERMS.txt` (Japanese), and the license of the Open JTalk dictionary is in `voicevox\dict\open_jtalk_dic_utf_8-1.11\COPYING`. Credit "VOICEVOX:四国めたん" when you use the voice made with them.
 - Sound effects (`sound\lap.wav`, `bestlap.wav`, `errorlap.wav`, `boot.wav`, `sector.wav`): Made for this app and can be used on the same terms as the app.
+- Fonts for the cyber theme (`_internal\fonts\` next to the exe): [Orbitron](https://github.com/theleagueof/orbitron) (The Orbitron Project Authors) and [DSEG](https://github.com/keshikan/DSEG) (keshikan), both under the SIL Open Font License 1.1 (`fonts\Orbitron-OFL.txt`, `fonts\DSEG-LICENSE.txt`).
 
 ## For developers
 
