@@ -183,6 +183,7 @@ def _text_size(s, scale, thick=2):
 VIDEO_MAX_H = int((CANVAS_H - BAR_H) * 0.55)    # 映像の高さの上限（残りをタイムの一覧にする）
 LIST_ROW_H = 28
 LIST_SCALE = 0.65
+SECTOR_SCALE = 0.45        # タイムの一覧に出すセクタータイムの字（1行に4つ入れるので小さめ）
 LIST_MAX_W = 480            # 1ch のときに一覧が横に間延びしないよう、この幅で中央に置く
 
 
@@ -294,11 +295,12 @@ def start_label(wall) -> str:
 
 
 def lap_list_lines(entries, best_walls=None, marks=None) -> list:
-    """entries は新しい順の (pilot, lap, lap_count, total, wall[, void])。lap >= 999 は起点（セッションの始まり）。
+    """entries は新しい順の (pilot, lap, lap_count, total, wall[, void[, sectors]])。lap >= 999 は起点（セッションの始まり）。
     void はミス計測として無効にしたラップ（灰色にして線で消す）。
 
-    (名前, ラップ, 周回数とトータル, ラップの色, 無効か, 3周連続の記録の周か, 90秒の記録の通過か, 2周連続の記録の周か)
-    のリストを返す（2周連続は後から足したので最後）。
+    (名前, ラップ, 周回数とトータル, ラップの色, 無効か, 3周連続の記録の周か, 90秒の記録の通過か, 2周連続の記録の周か,
+    セクタータイム [S1〜S4 の文字。測れなかった区間は "-"、測っていないラップは []])
+    のリストを返す（2周連続・セクタータイムは後から足したので後ろ）。
     marks は ranking.compute の印（2周連続・3周連続の記録の周と、90秒の周回数の記録になった通過の wall）。起点は ("----HH:MM:SS----"（通過の時刻）, "", "", 控えめな色)。
     ランキングの BEST LAP に載っているラップ（best_walls: パイロット名 → そのラップの通過時刻）を緑にする。
     同じタイムが2回あっても、通過時刻で見分けるので緑は1つ。色はいまの配色のもの。
@@ -311,19 +313,25 @@ def lap_list_lines(entries, best_walls=None, marks=None) -> list:
     lines = []
     for pilot, lap, count, total, wall, *rest in entries:
         void = bool(rest and rest[0])
+        secs = rest[1] if len(rest) > 1 and rest[1] else ()
+        # 10 秒以上は小数1桁（1行に4つ入る幅にそろえる）
+        sec_s = ["-" if s is None else f"{s:.1f}" if s >= 10 else f"{s:.2f}" for s in secs]
         if lap >= 999:
-            lines.append((start_label(wall), "", "", t.sub, False, False, False, False))
+            lines.append((start_label(wall), "", "", t.sub, False, False, False, False, []))
         elif void:
-            lines.append((pilot, f"{lap:.2f}", session_str(count, total), t.sub, True, False, False, False))
+            lines.append((pilot, f"{lap:.2f}", session_str(count, total), t.sub, True, False, False, False, sec_s))
         else:
             is_best = wall is not None and best_walls.get(pilot) == wall
             lines.append((pilot, f"{lap:.2f}", session_str(count, total),
-                          t.good if is_best else t.text, False, wall in in3, wall in in90, wall in in2))
+                          t.good if is_best else t.text, False, wall in in3, wall in in90, wall in in2, sec_s))
     return lines
 
 
-def draw_lap_list(canvas, rect, entries, best_walls=None, scroll=0, total=None, selected=None, marks=None):
+def draw_lap_list(canvas, rect, entries, best_walls=None, scroll=0, total=None, selected=None, marks=None,
+                  sectors=False):
     """映像の下に、その ch のタイムを新しい順に「名前  ラップ  [周回数] トータル」で並べる。
+    sectors（セクタータイムを測っているとき）なら、周回数とトータルの代わりに S1〜S4 を小さめの字で同じ行に出す
+    （測れなかった区間は "-"）。
 
     entries は scroll 行目からのもの（main がスクロールの位置から切り出して渡す）。total は全部の行数。
     selected はクリックで選んだラップの通過時刻（その行に枠を付ける。Delete キーで無効にする）。
@@ -338,11 +346,12 @@ def draw_lap_list(canvas, rect, entries, best_walls=None, scroll=0, total=None, 
     cv2.rectangle(canvas, (x, y), (x + w - 1, y + h - 1), t.line, 1)
     lw = min(w, LIST_MAX_W)
     x0, x1 = x + (w - lw) // 2 + 12, x + (w + lw) // 2 - 12
-    sess_w = _text_size("[00] 0:00.00", LIST_SCALE, 2)[0]
-    x_lap = x1 - sess_w - 14                # ラップの右端（周回数とトータルの列の左）
+    slot_w = _text_size("0.00", SECTOR_SCALE, 1)[0] + 4       # セクタータイム1つ分の幅（10 秒以上は小数1桁で同じ幅）
+    sess_w = 4 * slot_w if sectors else _text_size("[00] 0:00.00", LIST_SCALE, 2)[0]
+    x_lap = x1 - sess_w - (8 if sectors else 14)    # ラップの右端（周回数とトータル・セクタータイムの列の左）
     n_rows = max(0, (h - 8) // LIST_ROW_H)
     entries = entries[:n_rows]
-    for i, (name, lap_s, sess, color, void, c3, e90, c2) in enumerate(lap_list_lines(entries, best_walls, marks)):
+    for i, (name, lap_s, sess, color, void, c3, e90, c2, secs) in enumerate(lap_list_lines(entries, best_walls, marks)):
         row_y = y + 6 + i * LIST_ROW_H
         base = row_y + LIST_ROW_H - 8
         if selected is not None and entries[i][4] == selected:     # 選んだラップ
@@ -355,8 +364,14 @@ def draw_lap_list(canvas, rect, entries, best_walls=None, scroll=0, total=None, 
             name = name[:-1]
         _text(canvas, name, (x0, base), LIST_SCALE, t.sub if void else t.text, 2, outline=False)
         _text(canvas, lap_s, (x_lap - lap_w, base), LIST_SCALE, color, 2, outline=False)
-        sw = _text_size(sess, LIST_SCALE, 2)[0]
-        _text(canvas, sess, (x1 - sw, base), LIST_SCALE, t.mark90 if e90 else t.sub, 2, outline=False)
+        if sectors:                 # S1〜S4 を右寄せの4つの枠に（測っていないラップは空ける）
+            for k, s in enumerate(secs[:4]):
+                sw = _text_size(s, SECTOR_SCALE, 1)[0]
+                _text(canvas, s, (x1 - (3 - k) * slot_w - sw, base - 1), SECTOR_SCALE,
+                      t.sub if void or s == "-" else t.text, 1, outline=False)
+        else:
+            sw = _text_size(sess, LIST_SCALE, 2)[0]
+            _text(canvas, sess, (x1 - sw, base), LIST_SCALE, t.mark90 if e90 else t.sub, 2, outline=False)
         if c3:                      # 3周連続の記録の周: ラップの右に縦線（3行つながる）
             cv2.rectangle(canvas, (x_lap + 5, row_y), (x_lap + 8, row_y + LIST_ROW_H - 1), t.mark3, -1)
         if c2:                      # 2周連続の記録の周: その右にもう1本（2行つながる）
@@ -550,7 +565,7 @@ def draw_bar(canvas, measuring, started_at, fb_status, fb_pending, root, n_rx, f
 
 
 def render(workers, measuring, started_at, fb_status, fb_pending, root, message=None, fb_local=False,
-           thinned_fps=None, lap_lists=None, best_walls=None, version=None, marks=None):
+           thinned_fps=None, lap_lists=None, best_walls=None, version=None, marks=None, sectors=False):
     """lap_lists は workers と同じ並びで、各 ch のタイム (entries, scroll, total)。
     entries は scroll 行目からの新しい順の (pilot, lap, lap_count, total, wall, void)、total は全部の行数。
     各 ch に4つ目があれば、選んだラップの通過時刻（その行に枠を付ける）。
@@ -593,7 +608,8 @@ def render(workers, measuring, started_at, fb_status, fb_pending, root, message=
                                               interpolation=cv2.INTER_AREA if v.scale < 1 else cv2.INTER_LINEAR)
     for lrect, entries in zip(list_rects(n), lap_lists):
         entries, scroll, total, *sel = entries
-        draw_lap_list(out, lrect, list(entries), best_walls, scroll, total, sel[0] if sel else None, marks)
+        draw_lap_list(out, lrect, list(entries), best_walls, scroll, total, sel[0] if sel else None, marks,
+                      sectors)
     return out
 
 

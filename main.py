@@ -673,7 +673,7 @@ class App:
                     img = ui.render(self.workers, self.measuring, self.started_at, self.fb.status,
                                     self.fb.pending, self.config.firebase["root"], self.message, self.fb.local,
                                     pacer.low_fps if pacer.low else None, self.lap_lists(),
-                                    rank[3], VERSION, rank[4])
+                                    rank[3], VERSION, rank[4], bool(strip_h))
                     if strip_h and img.shape[0] > strip_h:
                         img[-strip_h:] = rk.render_sectors(rank[6], img.shape[1], strip_h, self.ranking_page())
                     if col_w:

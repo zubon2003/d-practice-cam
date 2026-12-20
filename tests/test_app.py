@@ -1216,6 +1216,12 @@ def test_sector_times():
     ui.set_view(1440, 1080, 4, rk.SECTOR_STRIP_H)
     assert ui.list_rects(4)[0][3] == full - rk.SECTOR_STRIP_H
     ui._view = old_view                 # ほかのテストは既定の大きさで見る
+    # 各 ch のタイムの一覧: 同じ行に S1〜S4（測れなかった区間は "-"、10 秒以上は小数1桁）
+    rows = [("A", 9.0, 2, 19.0, 20.0, False, (2.5, None, 12.34, 3.0)), ("A", 10.0, 1, 10.0, 11.0, False, None),
+            ("A", 999, 0, 0.0, 1.0, False, None)]
+    assert [ln[8] for ln in ui.lap_list_lines(rows)] == [["2.50", "-", "12.3", "3.00"], [], []]
+    canvas = np.zeros((ui.CANVAS_H, ui.CANVAS_W, 3), np.uint8)
+    ui.draw_lap_list(canvas, ui.list_rects(4)[0], rows, sectors=True)
     img = rk.render_sectors(want, 1440)
     assert img.shape == (rk.SECTOR_STRIP_H, 1440, 3)
 

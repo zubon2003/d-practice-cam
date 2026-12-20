@@ -75,8 +75,8 @@ class Lap:
         return self.lap >= 999
 
     def row(self) -> tuple:
-        """メイン画面の一覧の1行 (pilot, lap, lap_count, total, wall, void)。"""
-        return self.pilot, self.lap, self.count, self.total, self.wall, self.void
+        """メイン画面の一覧の1行 (pilot, lap, lap_count, total, wall, void, sectors)。"""
+        return self.pilot, self.lap, self.count, self.total, self.wall, self.void, self.sectors
 
 
 class LapLog:
@@ -132,7 +132,7 @@ class LapLog:
             return len(self.laps.get(rx, ()))
 
     def newest(self, rx: str, start: int, n: int) -> list:
-        """新しい方から start 行目から n 行の (pilot, lap, lap_count, total, wall, void)。"""
+        """新しい方から start 行目から n 行の (pilot, lap, lap_count, total, wall, void, sectors)。"""
         with self.lock:
             laps = self.laps.get(rx, [])
             end = len(laps) - start
