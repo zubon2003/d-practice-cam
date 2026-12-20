@@ -258,7 +258,7 @@ def render_sectors(sector_rows, width: int, height: int = SECTOR_STRIP_H, page: 
     for k in range(4):
         rows = sector_rows[k] if k < len(sector_rows) else []
         cell = np.full((height, xs[k + 1] - xs[k], 3), t.tile, np.uint8)
-        _time_table(cell, cell.shape[1], 0, height, f"S{k + 1}", "Time[s]", rows, t.good, page)
+        _time_table(cell, cell.shape[1], 0, height, f"SECTOR {k + 1}", "Time[s]", rows, t.good, page)
         img[:, xs[k]:xs[k + 1]] = cell
     for x in xs[1:4]:
         cv2.line(img, (x, 0), (x, height), t.line, 2)
