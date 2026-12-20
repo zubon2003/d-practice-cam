@@ -127,6 +127,7 @@ DEFAULT_CONFIG = {
         "best": "./sound/bestlap.wav",  # ベストラップを更新したラップ確定時（lap の代わり）
         "error": "./sound/errorlap.wav",  # minLap 以下で計測しなかった通過
         "boot": "./sound/boot.wav",       # 待機中から計測中になったとき（lap2firebase の boot.wav）
+        "sector": "./sound/sector.wav",   # セクタータイムを測るとき、S1〜S3 のゲートを通ったとき
     },
     # QR でパイロット名を読んだときの読み上げ（Windows の音声合成。lap 音が来たら止めて lap 音を優先）
     "speech": {

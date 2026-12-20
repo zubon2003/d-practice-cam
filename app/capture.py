@@ -48,7 +48,7 @@ class ChannelWorker:
                  on_pilot: Callable[[int, str, str], None] | None = None,
                  on_clear: Callable[[int, str, str], None] | None = None,
                  appear_ms: float = 0, no_video_cfg: dict | None = None, pilot_registry=None,
-                 sectors_cfg: dict | None = None):
+                 sectors_cfg: dict | None = None, on_sector: Callable[[int, str, int], None] | None = None):
         self.ch = ch
         self.band = band
         self.source = source            # デバイス番号、動画ファイルのパス（テスト用）、または 4 分割の1つ（app.quad.TileSource）
@@ -60,6 +60,7 @@ class ChannelWorker:
         # S1〜S3 のゲートの通過で区間を測る。測らないときは None（どのゲートのマーカーでもラップ）
         gates = sector_gates(sectors_cfg)
         self.sectors = SectorTracker(gates, flicker_ms, appear_ms) if gates else None
+        self.on_sector = on_sector      # S1〜S3 のゲートの通過を (ch, バンド, S の番号 0〜2) で知らせる（音を鳴らすため）
         # 起点（セッションの開始）の通過時刻（time.time() 基準）。起点の通過で1回だけ決め、
         # そのセッションのラップには同じ値を渡す（ラップごとに計算し直すと、秒の切り捨てで1秒ずれることがある）
         self.session_start = 0.0
@@ -201,7 +202,7 @@ class ChannelWorker:
                     t_pass = self.timer.update(t, det.visible)
                 else:
                     t_pass = self.timer.update(t, self.sectors.start_key in det.gates)
-                    self.sectors.update(t, det.gates, self.timer.last_pass)
+                    splits = self.sectors.update(t, det.gates, self.timer.last_pass)
                 self._check_idle(t, t_pass is not None)
                 if t_pass is None:
                     self._check_video_lost(t)
@@ -212,6 +213,8 @@ class ChannelWorker:
             self._notify_clear()
             if t_pass is not None and measuring:
                 self._emit(t_pass, t)
+            if self.sectors is not None and measuring:
+                self._notify_sectors(splits)
 
             fps_count += 1
             if t - fps_t0 >= 1.0:
@@ -231,8 +234,7 @@ class ChannelWorker:
         with self.lock:
             measuring = self.measuring
             t_pass = self.timer.check_timeout(t)
-            if self.sectors is not None:
-                self.sectors.check_timeout(t, self.timer.last_pass)
+            splits = self.sectors.check_timeout(t, self.timer.last_pass) if self.sectors is not None else []
             self._check_idle(t, t_pass is not None)
             if self.video and not isinstance(self.source, str):     # 動画ファイルは最後まで再生しただけ
                 self.video.mark_lost(t)
@@ -241,6 +243,15 @@ class ChannelWorker:
         self._notify_clear()
         if t_pass is not None and measuring:
             self._emit(t_pass, t)
+        if measuring:
+            self._notify_sectors(splits)
+
+    def _notify_sectors(self, splits):
+        """lock の外で呼ぶ。記録した S のゲートの通過を知らせる。"""
+        for k in splits:
+            log.info("ch%d %s: passed S%d gate", self.ch + 1, self.pilot or self.band, k + 1)
+            if self.on_sector:
+                self.on_sector(self.ch, self.band, k)
 
     def _reset_timer(self):
         """lock を取った状態で呼ぶ。計測の起点を消す（次の通過がスタート）。セクタータイムも数え直す。"""

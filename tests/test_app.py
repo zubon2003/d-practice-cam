@@ -1171,10 +1171,11 @@ def test_sector_times():
         def release(self):
             pass
 
-    events = []
+    events, splits = [], []
     # minLap（1.0 秒）はラップだけに使う。それより短い区間（0.6 秒）もそのまま記録する
     w = ChannelWorker(0, "F1", 0, None, {}, Det(), 100, events.append, lambda: 1.0, qr_cfg={"enabled": False},
-                      sectors_cfg={"enabled": True, "gates": ["fgm", "1", "2", "3"]})
+                      sectors_cfg={"enabled": True, "gates": ["fgm", "1", "2", "3"]},
+                      on_sector=lambda ch, band, k: splits.append(k))
     w._open = Cap
     w.set_measuring(True)
     w.start()
@@ -1184,6 +1185,7 @@ def test_sector_times():
     w.stop()
     assert [e.lap == 999.0 for e in events] == [True, False, False], [e.lap for e in events]
     assert events[0].sectors is None, events
+    assert splits == [0, 1, 2, 0, 2], splits    # S のゲートを通るたびに知らせる（音）。起点の前は知らせない
     s3 = events[2].sectors              # 3 周目は S2 を見落とした: S2・S3 は無し、S1・S4 は残す
     assert s3 is not None and s3[1] is None and s3[2] is None, s3
     assert abs(s3[0] - 0.6) < LAP_TOL and abs(s3[3] - 0.6) < LAP_TOL, s3

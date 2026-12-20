@@ -235,25 +235,32 @@ class SectorTracker:
         """ラップの起点（スタートの通過）から数え直す。"""
         self.times = [None] * len(self.split_keys)     # このラップで S1〜S3 を通った時刻（通っていなければ None）
 
-    def update(self, t: float, gates_visible, lap_start: float | None) -> None:
-        """フレームごとに呼ぶ。gates_visible は見えているマーカー、lap_start はいまのラップの起点（無ければ None）。"""
+    def update(self, t: float, gates_visible, lap_start: float | None) -> list[int]:
+        """フレームごとに呼ぶ。gates_visible は見えているマーカー、lap_start はいまのラップの起点（無ければ None）。
+        このフレームで記録した S の番号（0〜2。通過の音を鳴らすため）を返す。"""
+        out = []
         for k, (key, tm) in enumerate(zip(self.split_keys, self.timers)):
             tp = tm.update(t, key in gates_visible)
-            if tp is not None:
-                self._split(k, tp, lap_start)
+            if tp is not None and self._split(k, tp, lap_start):
+                out.append(k)
+        return out
 
-    def check_timeout(self, t: float, lap_start: float | None) -> None:
+    def check_timeout(self, t: float, lap_start: float | None) -> list[int]:
+        out = []
         for k, tm in enumerate(self.timers):
             tp = tm.check_timeout(t)
-            if tp is not None:
-                self._split(k, tp, lap_start)
+            if tp is not None and self._split(k, tp, lap_start):
+                out.append(k)
+        return out
 
-    def _split(self, k: int, tp: float, lap_start: float | None) -> None:
+    def _split(self, k: int, tp: float, lap_start: float | None) -> bool:
+        """S の通過を記録したら True。"""
         if lap_start is None or tp <= lap_start or self.times[k] is not None:
-            return                      # 起点の前・もう通ったゲート（最初の通過のまま）
+            return False                # 起点の前・もう通ったゲート（最初の通過のまま）
         if any(t is not None for t in self.times[k + 1:]):
-            return                      # 後ろのゲートを先に通った: 順番が逆なので数えない
+            return False                # 後ろのゲートを先に通った: 順番が逆なので数えない
         self.times[k] = tp
+        return True
 
     def finish(self, t_pass: float, lap_start: float | None):
         """スタートを通ってラップが決まったときに呼ぶ。4つの区間の秒数（10ms 未満切り捨て）を返す。

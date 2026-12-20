@@ -1,4 +1,4 @@
-"""効果音（sound/lap.wav・bestlap.wav・errorlap.wav・boot.wav）を正弦波・矩形波から作る。
+"""効果音（sound/lap.wav・bestlap.wav・errorlap.wav・boot.wav・sector.wav）を正弦波・矩形波から作る。
 
     python tools/make_sounds.py              # sound/ に上書き
     python tools/make_sounds.py --out tmp/   # 別のフォルダに
@@ -65,6 +65,11 @@ def error() -> np.ndarray:
     return place([(0.00, buzz), (0.13, buzz)], 0.24)
 
 
+def sector() -> np.ndarray:
+    """セクター（S1〜S3 のゲート）の通過: 短く高い「ピッ」1回（A6）。ラップの2音より短く、聞き分けられるように。"""
+    return place([(0.00, tone(1760, 0.12, (1.0, 0.2), attack=0.003, decay=0.05))], 0.12)
+
+
 def boot() -> np.ndarray:
     """計測開始: 上がる和音（G5・B5・D6・G6）を順に鳴らし、最後の音を伸ばす。"""
     bell = (1.0, 0.3, 0.1)
@@ -90,7 +95,7 @@ def main():
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
     for name, fn, peak in (("lap.wav", lap, 0.7), ("bestlap.wav", best, 0.7), ("errorlap.wav", error, 0.5),
-                           ("boot.wav", boot, 0.6)):
+                           ("boot.wav", boot, 0.6), ("sector.wav", sector, 0.5)):
         path = os.path.join(a.out, name)
         write(path, fn(), peak)
         print(path)

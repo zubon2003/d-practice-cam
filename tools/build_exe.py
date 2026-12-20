@@ -66,7 +66,7 @@ KEEP = (LAPS_DIR, os.path.join("sound", "pilot"), "config.yaml", "firebase.yaml"
 # 日本語版の zip の sound/pilot/ に入れるパイロットの名前.wav（VOICEVOX で作ったもの。ほかの名前は入れない）
 PUBLIC_PILOTS = ("CHO!", "GORI", "KUMACHAN")
 # 公開用の sound/ に入れる効果音（tools/make_sounds.py で作ったもの）。これ以外は sound/ に入れない
-PUBLIC_SOUNDS = ("lap.wav", "bestlap.wav", "errorlap.wav", "boot.wav")
+PUBLIC_SOUNDS = ("lap.wav", "bestlap.wav", "errorlap.wav", "boot.wav", "sector.wav")
 # exe のバージョン（作った日 YYYYMMDD）。app/_build_version.py に書いて exe に入れ、公開用 zip の名前にも使う
 VERSION = f"{datetime.date.today():%Y%m%d}"
 BUILD_VERSION_PY = os.path.join(ROOT, "app", "_build_version.py")
@@ -108,7 +108,7 @@ LICENSE_README = """d-practice-cam に同梱しているソフトウェアのラ
 - PyInstaller の起動部分は GPL ですが、例外条項により、PyInstaller で作ったアプリは自由なライセンスで配れます
   （pyinstaller/COPYING.txt の「Bootloader Exception」）。
 - Microsoft Visual C++ ランタイム（VCRUNTIME140.dll など）は Microsoft の再配布可能なファイルです。
-- 効果音（sound/lap.wav・bestlap.wav・errorlap.wav・boot.wav）は、このアプリのために tools/make_sounds.py で作った音です。
+- 効果音（sound/lap.wav・bestlap.wav・errorlap.wav・boot.wav・sector.wav）は、このアプリのために tools/make_sounds.py で作った音です。
 - 日本語版の voicevox/ には VOICEVOX CORE の部品が入っています（日本語のアナウンスの声とパイロットの名前を
   VOICEVOX の声で作るため）。
   VOICEVOX ONNX Runtime（voicevox/onnxruntime/TERMS.txt、third-party-notices.html）、

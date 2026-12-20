@@ -209,7 +209,7 @@ class App:
                               self.config.capture, det, flicker, self.on_lap, self.fb.min_lap,
                               name, path, self.on_ignored, self.config.qr, self.on_pilot, self.on_clear,
                               aru.get("appear_ms", 30), self.config.data.get("no_video"), self.pilots,
-                              self.config.sectors)
+                              self.config.sectors, self.on_sector)
             if (path or str(src)) in pilots:
                 w.restore_pilot(*pilots[path or str(src)])
             w.start()
@@ -376,6 +376,10 @@ class App:
         laprf = self.laprf
         if laprf:                   # 起点も含めて、通過をそのまま知らせる（周回の計算は受け取る側がする）
             laprf.passing(ev.ch, ev.t_pass)
+
+    def on_sector(self, ch: int, band: str, k: int):
+        """セクタータイムを測るとき、S1〜S3 のゲートを通った。短い音を鳴らす。"""
+        self.sound.play("sector")
 
     def on_clear(self, ch: int, band: str, name: str):
         """通過が無く起点をリセットした（パイロット名があればバンド名に戻した）。「F1、クリア」"""

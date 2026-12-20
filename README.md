@@ -200,6 +200,7 @@ Instead of a QR code, a pair of ArUco markers (`DICT_4X4_50`, IDs 5 to 49) can i
 | Lap | Lap sound, then "CHO!, 11.0, lap 3, total 35 seconds" (laps of 60 seconds or more play the sound only) |
 | Lap that sets a new best lap | A different lap sound, and "new best lap" at the end of the lap announcement |
 | Pass at or below `minLap` | Error sound (none at 3 seconds or less) |
+| S1-S3 gate passed while timing sectors | A short beep (sector sound) |
 | No pass until the release time (default 60 seconds), or video lost (default 3 seconds) | "F1, clear" |
 
 - If someone passes during an announcement, the announcement stops and the lap sound plays first.
@@ -339,7 +340,7 @@ Put S1, S2 and S3 gates on the course to time each sector.
 - This app uses open source software such as OpenCV, Python, and numpy. Their licenses are in `THIRD_PARTY_LICENSES\`.
 - Japanese announcement voice (`sound\voice\` and the pilot name wav files that the Japanese version makes): VOICEVOX:四国めたん
 - `voicevox\` of the Japanese version has the VOICEVOX speech synthesis parts ([VOICEVOX CORE](https://github.com/VOICEVOX/voicevox_core) is under the MIT License). The terms of VOICEVOX ONNX Runtime and the VOICEVOX voice model are in `voicevox\onnxruntime\TERMS.txt` and `voicevox\models\TERMS.txt` (Japanese), and the license of the Open JTalk dictionary is in `voicevox\dict\open_jtalk_dic_utf_8-1.11\COPYING`. Credit "VOICEVOX:四国めたん" when you use the voice made with them.
-- Sound effects (`sound\lap.wav`, `bestlap.wav`, `errorlap.wav`, `boot.wav`): Made for this app and can be used on the same terms as the app.
+- Sound effects (`sound\lap.wav`, `bestlap.wav`, `errorlap.wav`, `boot.wav`, `sector.wav`): Made for this app and can be used on the same terms as the app.
 
 ## For developers
 

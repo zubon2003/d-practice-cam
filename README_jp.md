@@ -201,6 +201,7 @@ QR の代わりに、ArUco マーカー（`DICT_4X4_50`）の ID 5〜49 から2�
 | 周回 | ラップ音 →「〇〇、11.0、3周、トータル35秒」（60秒以上のラップは音だけ） |
 | 周回でベストラップを更新した | ラップ音がベスト用の音に変わり、周回のアナウンスの最後に「ベストラップ更新」 |
 | `minLap` 以下の通過 | エラー音（3秒以下は鳴らさない） |
+| セクタータイムを測るとき、S1〜S3 のゲートを通った | 短い「ピッ」（セクター音） |
 | 通過が無いまま解放の秒数（既定60秒）たった、または映像が無くなった（既定3秒） | 「エフワン、クリア」 |
 
 - 日本語版は `sound\voice\` の声で日本語のアナウンスをします。言語は設定画面の「QR・アナウンス」タブの「アナウンスの言語」で切り替えられます。`sound\voice\` が無いときの日本語は Windows の音声合成で読みます（Windows に日本語の声が必要です）
@@ -340,7 +341,7 @@ ch はこのアプリで設定したバンドを使います。相手のソフ�
 - このアプリは OpenCV、Python、numpy などのオープンソースソフトウェアを使っています。各ライセンスは `THIRD_PARTY_LICENSES\` にあります
 - 日本語アナウンスの声（日本語版でアプリが作る `sound\voice\` とパイロットの名前の wav）: VOICEVOX:四国めたん
 - 日本語版の `voicevox\` には VOICEVOX の音声合成の部品が入っています（[VOICEVOX CORE](https://github.com/VOICEVOX/voicevox_core) は MIT ライセンス）。VOICEVOX ONNX Runtime と VOICEVOX 音声モデルの利用規約は `voicevox\onnxruntime\TERMS.txt` と `voicevox\models\TERMS.txt`、Open JTalk の辞書のライセンスは `voicevox\dict\open_jtalk_dic_utf_8-1.11\COPYING` にあります。作った声を使うときは「VOICEVOX:四国めたん」のクレジットを書いてください
-- 効果音（`sound\lap.wav`・`bestlap.wav`・`errorlap.wav`・`boot.wav`）: このアプリのために作った音です（アプリと同じ扱いで使えます）
+- 効果音（`sound\lap.wav`・`bestlap.wav`・`errorlap.wav`・`boot.wav`・`sector.wav`）: このアプリのために作った音です（アプリと同じ扱いで使えます）
 
 ## 開発者向け
 

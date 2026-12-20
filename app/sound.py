@@ -352,7 +352,7 @@ class SoundPlayer:
 
     def play(self, kind: str) -> None:
         """kind: "lap"（ラップ確定）、"best"（ベストラップを更新したラップ確定。lap の代わり）、
-        "error"（minLap 以下で計測しなかった通過）、"boot"（計測開始）"""
+        "error"（minLap 以下で計測しなかった通過）、"boot"（計測開始）、"sector"（S1〜S3 のゲートの通過）"""
         cfg = self.config.data.get("sound", {})
         if not cfg.get("enabled", True):
             return

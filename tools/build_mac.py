@@ -61,7 +61,7 @@ LICENSE_README = """d-practice-cam（Mac 版）に同梱しているソフトウ
   opencv-contrib-python/LICENSE-3RD-PARTY.txt を見てください（FFmpeg のソース: https://ffmpeg.org/ ）。
 - PyInstaller の起動部分は GPL ですが、例外条項により、PyInstaller で作ったアプリは自由なライセンスで配れます
   （pyinstaller/COPYING.txt の「Bootloader Exception」）。
-- 効果音（sound/lap.wav・bestlap.wav・errorlap.wav・boot.wav）は、このアプリのために tools/make_sounds.py で作った音です。
+- 効果音（sound/lap.wav・bestlap.wav・errorlap.wav・boot.wav・sector.wav）は、このアプリのために tools/make_sounds.py で作った音です。
 """
 
 
