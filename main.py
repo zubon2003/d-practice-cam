@@ -7,6 +7,7 @@ Firebase への送信は隠し機能（firebase.yaml と鍵を置いたときだ
     python main.py --video a.mp4 b.mp4  # 受信器の代わりに動画ファイルで試す
     python main.py --quad --video q.mp4 # HDMI 4 in 1 受信器（2×2 の4分割）の代わりに動画ファイルで試す
     python main.py --quad --fps 60      # HDMI キャプチャを 60fps で取り込む（設定より優先）
+    python main.py --bench              # この PC でどこが重いかを測る（取り込みと処理。結果は d-practice-cam_bench.txt にも）
     python main.py --rank-video c.mp4   # ランキングのカメラの代わりに動画ファイルを出す（試す用）
     d-practice-cam.exe --debug        # exe でコンソールを出してログを見る（debug.bat）
 """
@@ -744,12 +745,15 @@ def main(argv=None):
     p.add_argument("--fps", type=int, choices=(30, 60),
                    help="frame rate of the HDMI capture for the 4-in-1 receiver (overrides the settings)")
     p.add_argument("--rank-video", help="video file to show in the ranking window instead of the ranking camera (for testing)")
+    p.add_argument("--bench", nargs="?", type=float, const=8.0, metavar="SECONDS",
+                   help="measure capture and processing speed on this PC and exit (capture SECONDS per test, default 8)")
     p.add_argument("--log", default="INFO")
     p.add_argument("--debug", action="store_true", help="open a console and show the log (for the exe; log level DEBUG)")
     p.add_argument("--version", action="version", version=f"{APP_NAME} {VERSION}")
     args = p.parse_args(argv)
 
-    if args.debug and sys.stdout is None and sys.platform.startswith("win"):
+    console = (args.debug or args.bench is not None) and sys.stdout is None and sys.platform.startswith("win")
+    if console:
         open_console()
     handlers = [logging.FileHandler(os.path.join(base, f"{APP_NAME}.log"), encoding="utf-8")]
     if sys.stdout is not None:      # コンソールの無い exe では画面には出さない
@@ -760,6 +764,9 @@ def main(argv=None):
         handlers=handlers,
     )
     log.info("%s %s", APP_NAME, VERSION)
+    if args.bench is not None:
+        run_bench(args, console)
+        return
     try:
         run_app(args)
     except Exception:
@@ -773,6 +780,25 @@ def open_console():
     ctypes.windll.kernel32.AllocConsole()
     sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1)
     sys.stderr = sys.stdout
+
+
+def run_bench(args, wait_enter: bool = False):
+    """--bench: 取り込みと処理の速さを測って、画面と d-practice-cam_bench.txt に出す（アプリの画面は開かない）。"""
+    from app import bench
+    config = Config(args.config).load()
+    folder = os.path.dirname(os.path.abspath(config.path))
+    print("Measuring. This takes about a minute. Close d-practice-cam first if it is running.")
+    text = bench.run_bench(config, args.video, args.quad, args.fps, max(1.0, args.bench),
+                           PilotRegistry(os.path.join(folder, PILOT_FILE)))
+    print()
+    print(f"Saved to {bench.write_report(text, folder)}")
+    if wait_enter:          # exe から開いたコンソールは、終わると消えてしまうので Enter を待つ
+        print("Press Enter to close.")
+        try:
+            sys.stdin = open("CONIN$", encoding="utf-8")
+            input()
+        except OSError:
+            pass
 
 
 def laps_folder(config) -> str:

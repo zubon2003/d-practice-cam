@@ -253,6 +253,31 @@ def test_pilot_markers():
         assert w.pilot == "OTHER" and pilots[-1] == "OTHER"
 
 
+def test_bench():
+    """--bench: 4 分割の動画で、取り込み・処理・全部いっしょの3つを測って、結果をファイルに書く。"""
+    from app import bench
+    old = bench.STAGE_SEC, bench.APP_MIN_SEC, bench.APP_WARMUP_SEC
+    bench.STAGE_SEC, bench.APP_MIN_SEC, bench.APP_WARMUP_SEC = 0.05, 1.0, 0.5
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            video = os.path.join(tmp, "q.avi")
+            vw = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"MJPG"), 30, (640, 360))
+            for i in range(90):
+                vw.write(np.full((360, 640, 3), 80 + i, np.uint8))
+            vw.release()
+            cfg = Config(os.path.join(tmp, "config.yaml")).load()
+            text = bench.run_bench(cfg, [video], True, None, 1.0, None, out=None)
+            for s in ("1. Capture", "q.avi: decode", "Split into 4 tiles", "Gate marker (", "QR code:",
+                      "fps per channel", "3. Everything", "Per channel:", "Drawing:", "CPU:"):
+                assert s in text, (s, text)
+            per_ch = re.search(r"Per channel: +([\d.]+) / ([\d.]+) / ([\d.]+) / ([\d.]+) fps", text)
+            assert per_ch and all(float(x) > 5 for x in per_ch.groups()), text
+            path = bench.write_report(text, tmp)
+            assert open(path, encoding="utf-8-sig").read().strip() == text.strip()
+    finally:
+        bench.STAGE_SEC, bench.APP_MIN_SEC, bench.APP_WARMUP_SEC = old
+
+
 def test_mac_support():
     """Mac 向け: say の声の一覧の読み方、.app から書類フォルダへのコピー、ヒラギノのフォント。"""
     from unittest import mock

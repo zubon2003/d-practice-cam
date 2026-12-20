@@ -19,6 +19,7 @@ There are two downloads on the [Releases](https://github.com/chibaron/d-practice
 d-practice-cam\
   d-practice-cam.exe    Start the app
   debug.bat            Start the app and show the log (for troubleshooting)
+  bench.bat            Measure what is slow on this PC (when the fps is low)
   config.yaml          Settings (created at startup if missing)
   README_jp.md         This guide in Japanese
   docs\images\         Images for this guide
@@ -310,6 +311,12 @@ Other items (`betterLap`, `lapMeterMax`, and so on) are not used by this app.
 - **Version**: The version is the build date (for example `20261110`). It appears in the window title, at the bottom right of the standby banner, and at the top of the log. Please include it when you report a problem.
 - **Log**: Written to `d-practice-cam.log` next to the exe.
 - **debug.bat**: Starts the app with a console window showing a detailed log. Closing that window also closes the app.
+- **bench.bat** (`--bench`): Measures what is slow on this PC when the fps is low (about a minute; close the app first). The result is shown and written to `d-practice-cam_bench.txt`:
+  1. Capture: the fps of just reading the receivers (HDMI capture) at the configured size and fps. On Windows it also tries Media Foundation (MSMF) and its hardware decoding
+  2. Processing: how heavy the gate marker, video-lost check, QR and pilot markers are, and the fps per channel when 4 channels are checked at once
+  3. Everything at once: capture, gate marker, QR and drawing running together like the app, with the real fps per channel and the CPU use
+
+  If 3 is much lower than 1, the processing or drawing is the limit; if 1 is low, the capture (USB, decoding) is. `bench.bat 15` measures the capture for 15 s
 - **No video from a receiver (NO SIGNAL)**: Check that no other app (OBS, or a second copy of d-practice-cam) is using the receiver. Connecting directly instead of through a USB hub may help.
 - **Receiver not found**: Start with debug.bat and the log lists the video devices found. Enter the name under `Receiver device names` in the settings.
 - **Some passes are not detected**: Check the fps at the top right of each video. It should be close to the receiver's frame rate (about 30 or 60). It is green at 28 or more and red at 20 or less. If it is lower, the PC is not fast enough. Try using fewer receivers (channels).

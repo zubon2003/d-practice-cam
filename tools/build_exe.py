@@ -8,7 +8,7 @@ dist/d-practice-cam/ に d-practice-cam.exe ができる（--public は dist/pub
 exe のバージョンは作った日（YYYYMMDD。app/version.py）で、画面と公開用 zip の名前に出る。
 どちらも build/ の下で作ってから dist/ に中身を入れ替える。自分の PC 用では、exe が書いた laps/（毎日の全ラップ）と
 sound/pilot/（パイロットの名前.wav）は残す。公開用の sound/pilot/ には、日本語版の zip に PUBLIC_PILOTS の3つだけを入れる。
-exe の隣に sound/、debug.bat、README.md、README_jp.md、docs/images/（README の画像）を置く。
+exe の隣に sound/、debug.bat、bench.bat、README.md、README_jp.md、docs/images/（README の画像）を置く。
 sound/voice/（日本語音声の wav）は自分の PC 用にだけ入れる（公開用の日本語版は、初めて起動したときに
 同梱の VOICEVOX CORE で作る。app/voice_gen.py）。voicevox/（同梱の VOICEVOX CORE の部品。tools/get_voicevox.py で取る）は
 自分の PC 用と、公開用の日本語版の zip に入れる。
@@ -75,6 +75,11 @@ DEBUG_BAT = (
     "@echo off\r\n"
     "rem コンソールを出してログを見ながら起動する\r\n"
     f"\"%~dp0{NAME}.exe\" --debug %*\r\n"
+)
+BENCH_BAT = (
+    "@echo off\r\n"
+    "rem この PC でどこが重いかを測る（取り込みと処理。結果は d-practice-cam_bench.txt にも書く）\r\n"
+    f"\"%~dp0{NAME}.exe\" --bench %*\r\n"
 )
 
 # exe に入るパッケージの起点（requirements.txt）。ここから依存をたどってライセンスを集める
@@ -389,6 +394,8 @@ def build(dist: str, public: bool, firebase: bool = True) -> str:
         shutil.copy2(os.path.join(ROOT, "docs", "firebase.md"), os.path.join(out, "docs"))
     with open(os.path.join(out, "debug.bat"), "w", encoding="cp932", newline="") as f:
         f.write(DEBUG_BAT)
+    with open(os.path.join(out, "bench.bat"), "w", encoding="cp932", newline="") as f:
+        f.write(BENCH_BAT)
 
     update_msvcp140(os.path.join(out, "_internal"))     # 同梱の VOICEVOX CORE が動くように
     if public:
