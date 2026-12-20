@@ -262,6 +262,15 @@ class SectorTracker:
         self.times[k] = tp
         return True
 
+    def progress(self, lap_start: float | None):
+        """いまのラップで分かっている S1〜S3 の秒数（両端の通過が分かっていなければ None）。
+        S を1つも通っていなければ None（S4 はスタートを通るまで分からない）。"""
+        if lap_start is None or all(t is None for t in self.times):
+            return None
+        pts = [lap_start] + self.times
+        return tuple(math.floor((b - a) * 100) / 100 if a is not None and b is not None and b > a else None
+                     for a, b in zip(pts, pts[1:]))
+
     def finish(self, t_pass: float, lap_start: float | None):
         """スタートを通ってラップが決まったときに呼ぶ。4つの区間の秒数（10ms 未満切り捨て）を返す。
         両端の通過が分からない区間は None。1つも分からなければ None。次のラップを数え始める。"""

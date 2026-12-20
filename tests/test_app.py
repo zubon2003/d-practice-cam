@@ -1145,6 +1145,13 @@ def test_sector_times():
     seen("3", 16.0, 16.2, 14.0)
     assert r1(st.finish(17.0, 14.0)) == [None, None, 1.0, 0.8]
     assert st.finish(18.0, 17.0) is None and st.times == [None] * 3     # S を1つも通らなかった
+    # 走っている途中: 通った S までの区間（映像の上に出す）。S を通る前は None
+    assert st.progress(18.0) is None and st.progress(None) is None
+    seen("1", 19.0, 19.2, 18.0)
+    assert r1(st.progress(18.0)) == [1.2, None, None]
+    seen("2", 20.0, 20.2, 18.0)
+    assert r1(st.progress(18.0)) == [1.2, 1.0, None]
+    st.finish(21.0, 18.0)
 
     # ChannelWorker: スタートのゲートだけでラップを数え、区間を PassEvent に入れる
     plan = [("", 0.2), ("fgm", 0.2), ("", 0.4), ("1", 0.2), ("", 0.4), ("2", 0.2), ("", 0.4), ("3", 0.2),
@@ -1186,6 +1193,12 @@ def test_sector_times():
     assert [e.lap == 999.0 for e in events] == [True, False, False], [e.lap for e in events]
     assert events[0].sectors is None, events
     assert splits == [0, 1, 2, 0, 2], splits    # S のゲートを通るたびに知らせる（音）。起点の前は知らせない
+    # 映像の上に出すもの: S を通る前は直前のラップの区間。計測をやめたら出さない
+    assert w.sector_display() == events[2].sectors, w.sector_display()
+    w.set_measuring(False)
+    assert w.sector_display() is None
+    w.set_measuring(True)
+    assert w.sector_display() == (None, None, None, None)      # 起点から数え直し
     s3 = events[2].sectors              # 3 周目は S2 を見落とした: S2・S3 は無し、S1・S4 は残す
     assert s3 is not None and s3[1] is None and s3[2] is None, s3
     assert abs(s3[0] - 0.6) < LAP_TOL and abs(s3[3] - 0.6) < LAP_TOL, s3
@@ -1219,14 +1232,17 @@ def test_sector_times():
     ui.set_view(1440, 1080, 4, rk.SECTOR_STRIP_H)
     assert ui.list_rects(4)[0][3] == full - rk.SECTOR_STRIP_H
     ui._view = old_view                 # ほかのテストは既定の大きさで見る
-    # 各 ch のタイムの一覧: 同じ行に S1〜S4（測れなかった区間は "-"、10 秒以上は小数1桁）
-    rows = [("A", 9.0, 2, 19.0, 20.0, False, (2.5, None, 12.34, 3.0)), ("A", 10.0, 1, 10.0, 11.0, False, None),
-            ("A", 999, 0, 0.0, 1.0, False, None)]
-    assert [ln[8] for ln in ui.lap_list_lines(rows)] == [["2.50", "-", "12.3", "3.00"], [], []]
-    canvas = np.zeros((ui.CANVAS_H, ui.CANVAS_W, 3), np.uint8)
-    ui.draw_lap_list(canvas, ui.list_rects(4)[0], rows, sectors=True)
     img = rk.render_sectors(want, 1440)
     assert img.shape == (rk.SECTOR_STRIP_H, 1440, 3)
+    # 映像の上側に1行で出す（測っていない ch は出さない）
+    assert ui.sector_text((3.12, None, 12.345, None)) == "S1 3.12  S2 -  S3 12.35  S4 -"
+    tile = np.zeros((240, 320, 3), np.uint8)
+    ui.draw_tile(tile, (0, 0, 320, 240), "F1", np.full((240, 320, 3), 200, np.uint8), Detection(False), False,
+                 None, True, 60.0, sectors=(3.12, 2.85, None, None))
+    plain = np.zeros((240, 320, 3), np.uint8)
+    ui.draw_tile(plain, (0, 0, 320, 240), "F1", np.full((240, 320, 3), 200, np.uint8), Detection(False), False,
+                 None, True, 60.0)
+    assert (tile[40:75] != plain[40:75]).any() and (tile[120:200] == plain[120:200]).all()
 
     # 設定画面の反映: 変わったときだけ True（受信器を開き直す）
     cfg = Config(os.path.join(tempfile.gettempdir(), "sector_cfg_unused.yaml"))

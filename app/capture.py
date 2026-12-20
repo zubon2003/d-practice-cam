@@ -61,6 +61,7 @@ class ChannelWorker:
         gates = sector_gates(sectors_cfg)
         self.sectors = SectorTracker(gates, flicker_ms, appear_ms) if gates else None
         self.on_sector = on_sector      # S1〜S3 のゲートの通過を (ch, バンド, S の番号 0〜2) で知らせる（音を鳴らすため）
+        self.last_sectors = None        # 直前のラップのセクタータイム（映像の上に出す）
         # 起点（セッションの開始）の通過時刻（time.time() 基準）。起点の通過で1回だけ決め、
         # そのセッションのラップには同じ値を渡す（ラップごとに計算し直すと、秒の切り捨てで1秒ずれることがある）
         self.session_start = 0.0
@@ -127,6 +128,19 @@ class ChannelWorker:
             # 4つ目は最後に数えた通過（起点を含む）の時刻。画面のタイマーはここから数える（無ければ None）
             return frame, self.detection, self.last_frame_time, self.timer.last_pass, self.fps, \
                 self.pilot, qr_pts
+
+    def sector_display(self):
+        """映像の上に出すセクタータイム S1〜S4（4つ。分からない区間は None）。測っていなければ None。
+        走っているラップで S を通っていれば、そこまでの区間（S4 はまだ None）。通る前は、直前のラップの区間。"""
+        if self.sectors is None:
+            return None
+        with self.lock:
+            if not self.measuring:
+                return None
+            secs = self.sectors.progress(self.timer.last_pass)
+            if secs:
+                return tuple(secs) + (None,)
+            return self.last_sectors or (None, None, None, None)
 
     def pilot_state(self):
         """受信器を検索し直したときに引き継ぐため、パイロット名と最終時刻を返す。"""
@@ -258,6 +272,7 @@ class ChannelWorker:
         self.timer.reset()
         if self.sectors is not None:
             self.sectors.reset()
+        self.last_sectors = None
 
     def _check_idle(self, t: float, passed: bool):
         """lock を取った状態で呼ぶ。ゲート通過が pilot_timeout 秒無ければ、計測の起点をリセットし
@@ -356,6 +371,7 @@ class ChannelWorker:
             sectors = None
             if self.sectors is not None and lap is not None:     # minLap 以下で無視した通過では数え直さない
                 sectors = self.sectors.finish(t_pass, last)
+                self.last_sectors = sectors
             if last is None:            # 起点（セッションの開始）
                 self.session_start = wall
             session_start = self.session_start
