@@ -51,6 +51,22 @@ def crop(frame, rect):
     return frame[y0:y1, x0:x1].copy()
 
 
+def configure_capture(cap, cfg: dict) -> None:
+    """HDMI キャプチャに FOURCC・解像度・fps を頼む。
+    HDMI キャプチャは MJPG でないと 720p 以上で fps が出ないことが多い。DirectShow では解像度を変えると
+    形式が YUY2 に戻ることがある（Hagibis の 1280×720 は YUY2 になり、USB 2.0 の帯域で 20fps しか出なかった）ので、
+    解像度と fps の後にもう一度 FOURCC を頼む。"""
+    fourcc = str(cfg.get("fourcc", "MJPG") or "")
+    code = cv2.VideoWriter_fourcc(*fourcc) if len(fourcc) == 4 else None
+    if code is not None:
+        cap.set(cv2.CAP_PROP_FOURCC, code)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.get("width", 1280))
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.get("height", 720))
+    cap.set(cv2.CAP_PROP_FPS, cfg.get("fps", 30))
+    if code is not None and int(cap.get(cv2.CAP_PROP_FOURCC)) != code:
+        cap.set(cv2.CAP_PROP_FOURCC, code)
+
+
 class QuadSource:
     """4 分割の映像を1つ読み、ch ごとに切り分けて渡す。source はデバイス番号か動画ファイルのパス（テスト用）。"""
 
@@ -88,12 +104,7 @@ class QuadSource:
             return cv2.VideoCapture(self.source)
         cap = cv2.VideoCapture(self.source, self.backend) if self.backend is not None \
             else cv2.VideoCapture(self.source)
-        fourcc = str(self.capture_cfg.get("fourcc", "MJPG") or "")
-        if len(fourcc) == 4:    # HDMI キャプチャは MJPG でないと 720p 以上で fps が出ないことが多い
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.capture_cfg.get("width", 1280))
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.capture_cfg.get("height", 720))
-        cap.set(cv2.CAP_PROP_FPS, self.capture_cfg.get("fps", 30))
+        configure_capture(cap, self.capture_cfg)
         return cap
 
     def _set_open(self, on: bool):

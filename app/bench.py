@@ -26,7 +26,7 @@ import numpy as np
 from .laptimer import make_detector
 from .pilot_markers import PilotMarkerReader
 from .qr import QRReader
-from .quad import QuadSource, crop, tile_rects
+from .quad import QuadSource, configure_capture, crop, tile_rects
 from .receivers import default_backend, find_receivers, list_devices
 from .video_monitor import classify
 
@@ -74,9 +74,8 @@ def open_capture(index, backend, cfg: dict, hw: bool = False, quad: bool = False
     if not cap.isOpened():
         return cap
     if quad:
-        fourcc = str(cfg.get("fourcc", "MJPG") or "")
-        if len(fourcc) == 4:
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc))
+        configure_capture(cap, cfg)
+        return cap
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.get("width", 1280 if quad else 640))
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.get("height", 720 if quad else 480))
     cap.set(cv2.CAP_PROP_FPS, cfg.get("fps", 30))
@@ -131,6 +130,11 @@ def bench_capture(rep: Report, devices: list, cfg: dict, quad: bool, seconds: fl
     tries = [("default", None, False)]
     if sys.platform.startswith("win"):
         tries += [("MSMF", cv2.CAP_MSMF, False), ("MSMF + HW decode", cv2.CAP_MSMF, True)]
+        # MSMF は既定のままだと開くのに約 1 分かかった（SV7 + Hagibis）。変換の部品（HW transforms）を
+        # 使わないようにすると速く開くことが多いので、その設定で測る（MSMF を初めて開く前に決める必要がある）
+        os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
+        rep(f"  (MSMF with OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS="
+            f"{os.environ['OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS']})")
     msmf_devs = None
     for label, backend, hw in tries:
         targets = []
