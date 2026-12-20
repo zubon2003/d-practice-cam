@@ -493,11 +493,11 @@ def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measur
     if measuring:
         now = time.monotonic() if now is None else now
         timer_s = format_elapsed(None if last_pass is None else now - last_pass)
-        ts = scale * 1.1
+        ts = scale * 0.8                # 名前が縮まないよう、名前より小さめ
         # 数字の幅で文字が左右に揺れないよう、全部 0 にしたときの幅で左端を決める
-        tw, _ = _text_size("".join("0" if c.isdigit() else c for c in timer_s), ts, 3)
+        tw, _ = _text_size("".join("0" if c.isdigit() else c for c in timer_s), ts, 2)
         right -= tw + 12
-        _text(canvas, timer_s, (right, base), ts, WHITE, 3, outline_px=max(2, round(scale * 3)))
+        _text(canvas, timer_s, (right, base), ts, WHITE, 2, outline_px=max(2, round(scale * 2.5)))
     # 左: パイロット名（QR・マーカーで読んだ名前。ラップはこの名前で送る）。読んでいなければバンド名
     label = pilot or band
     room = right - 10 - (x + 12)
