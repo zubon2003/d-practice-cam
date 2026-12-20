@@ -1172,7 +1172,8 @@ def test_sector_times():
             pass
 
     events = []
-    w = ChannelWorker(0, "F1", 0, None, {}, Det(), 100, events.append, lambda: 0.5, qr_cfg={"enabled": False},
+    # minLap（1.0 秒）はラップだけに使う。それより短い区間（0.6 秒）もそのまま記録する
+    w = ChannelWorker(0, "F1", 0, None, {}, Det(), 100, events.append, lambda: 1.0, qr_cfg={"enabled": False},
                       sectors_cfg={"enabled": True, "gates": ["fgm", "1", "2", "3"]})
     w._open = Cap
     w.set_measuring(True)
