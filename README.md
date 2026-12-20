@@ -318,6 +318,7 @@ Put S1, S2 and S3 gates on the course to time each sector.
 - `minLap` applies only to laps, not to sector times (a sector shorter than `minLap` is recorded as it is)
 - The main window makes the lap lists shorter and shows the ranking of the best time of each of S1-S4 at the bottom. When it does not fit, it pages every `Ranking page interval` seconds
 - Each channel shows its sector times in one line at the bottom of the video (`S1 3.12  S2 2.85  S3 -  S4 -`). Each sector is added as soon as its gate is passed, and the previous lap's sectors stay until the next S1
+- A sector that matches or beats the best of all pilots (first place in the S1-S4 table) is purple, one that matches or beats the pilot's own best is green, and the rest are white. The color changes as soon as a record is broken, even mid-lap
 - While it is on, the marker type in General is not used. Turn it off to go back to the usual window and timing
 - Sector times are saved as `sectors` in the lap lines of `laps/laps.jsonl` (and logged as `sectors 3.10 / 2.85 / ...`)
 

@@ -1236,6 +1236,12 @@ def test_sector_times():
     assert img.shape == (rk.SECTOR_STRIP_H, 1440, 3)
     # 映像の一番下に1行で出す（測っていない ch は出さない）
     assert ui.sector_text((3.12, None, 12.345, None)) == "S1 3.12  S2 -  S3 12.35  S4 -"
+    # 色: 全体ベストは紫、自己ベストは緑、ほかは白（記録の無い区間は誰が走っても全体ベスト）
+    srows = [[("A", 3.0), ("B", 3.5)], [("B", 2.0), ("A", 2.5)], [("A", 4.0)], []]
+    assert ui.sector_colors((3.0, 2.5, 4.2, 1.0), "A", srows) == [ui.PURPLE, ui.GREEN, ui.WHITE, ui.PURPLE]
+    assert ui.sector_colors((3.4, 2.6, None, None), "B", srows) == [ui.GREEN, ui.WHITE, ui.WHITE, ui.WHITE]
+    assert ui.sector_colors((3.6, 2.6, 5.0, None), "C", srows) == [ui.GREEN, ui.GREEN, ui.GREEN, ui.WHITE]
+    assert ui.sector_colors((2.9, None, None, None), "B", srows)[0] == ui.PURPLE     # 走っている途中で記録を破った
     tile = np.zeros((240, 320, 3), np.uint8)
     ui.draw_tile(tile, (0, 0, 320, 240), "F1", np.full((240, 320, 3), 200, np.uint8), Detection(False), False,
                  None, True, 60.0, sectors=(3.12, 2.85, None, None))
@@ -1264,7 +1270,7 @@ def test_sector_times():
     assert "F1" not in pos and "F1:TARO" not in pos, texts
     assert pos["TARO"][0] < pos["3.50"][0] < pos["60.0 fps"][0], texts                # 左から 名前・時間・FPS
     assert pos["TARO"][1] == pos["3.50"][1] == pos["60.0 fps"][1] < 60, texts           # 一番上の同じ行
-    assert pos["S1 1.00  S2 -  S3 -  S4 -"][1] > 200, texts                              # セクターは一番下
+    assert pos["S1 1.00"][1] == pos["S4 -"][1] > 200, texts                           # セクターは一番下
 
     # 設定画面の反映: 変わったときだけ True（受信器を開き直す）
     cfg = Config(os.path.join(tempfile.gettempdir(), "sector_cfg_unused.yaml"))

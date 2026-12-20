@@ -29,6 +29,7 @@ YELLOW = (0, 220, 255)
 RED = (60, 60, 230)
 BLACK = (0, 0, 0)
 CYAN = (255, 200, 0)
+PURPLE = (255, 90, 220)     # セクタータイムの全体ベスト（映像の上に出すので配色によらない）
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 
@@ -433,7 +434,33 @@ def ascii_text(s: str) -> str:
 
 def sector_text(sectors) -> str:
     """映像の下に出すセクタータイムの1行（"S1 3.12  S2 2.85  S3 -  S4 -"）。"""
-    return "  ".join(f"S{k + 1} " + ("-" if s is None else f"{s:.2f}") for k, s in enumerate(sectors[:4]))
+    return "  ".join(sector_parts(sectors))
+
+
+def sector_parts(sectors) -> list:
+    """S1〜S4 それぞれの文字（"S1 3.12"、測れなかった区間は "S3 -"）。"""
+    return [f"S{k + 1} " + ("-" if s is None else f"{s:.2f}") for k, s in enumerate(sectors[:4])]
+
+
+def sector_colors(sectors, pilot, sector_rows) -> list:
+    """S1〜S4 の色。全員の中のベスト（以下）なら紫、そのパイロットの自己ベスト（以下）なら緑、ほかは白。
+    sector_rows は ranking.compute の最後（区間ごとの [(パイロット名, ベスト), ...] の速い順）。
+    走っている途中の区間はまだ記録に入っていないので、記録より速ければその場で紫・緑になる。"""
+    out = []
+    for k, s in enumerate(sectors[:4]):
+        rows = sector_rows[k] if sector_rows and k < len(sector_rows) else []
+        if s is None:
+            out.append(WHITE)
+            continue
+        overall = rows[0][1] if rows else None
+        own = next((v for name, v in rows if name == pilot), None)
+        if overall is None or s <= overall + 1e-9:
+            out.append(PURPLE)
+        elif own is None or s <= own + 1e-9:
+            out.append(GREEN)
+        else:
+            out.append(WHITE)
+    return out
 
 
 QUAD_ASPECT = 4 / 3     # HDMI 4 in 1 の1画面は、受信器の 4:3 の映像が 16:9 に引き伸ばされているので 4:3 に戻して出す
@@ -446,7 +473,7 @@ def _shade(canvas, x0, y0, x1, y1, k: float = 0.45) -> None:
 
 
 def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measuring, fps=0.0,
-              pilot=None, qr_pts=None, now=None, sectors=None, aspect=None):
+              pilot=None, qr_pts=None, now=None, sectors=None, aspect=None, sector_rows=None):
     """1ch 分の映像。一番上の行に「パイロット名（バンド名）  ストップウォッチ  FPS」、
     sectors（セクタータイムを測っているとき、S1〜S4）は一番下に1行で出す。
     last_pass は最後に数えた通過（起点を含む）の time.monotonic()。ストップウォッチはそこからの経過時間（計測中だけ）。
@@ -516,7 +543,12 @@ def draw_tile(canvas, rect, band, frame, detection, no_signal, last_pass, measur
         th = _text_size(st, ss, 2)[1]
         ty = y + h - 9
         _shade(canvas, x + 1, ty - th - 7, x + w - 1, y + h - 1)
-        _text(canvas, st, (x + 12, ty), ss, WHITE, 2)
+        # 区間ごとに色を変える（全体ベストは紫、自己ベストは緑）
+        sx_ = x + 12
+        gap = _text_size("  ", ss, 2)[0]
+        for part, color in zip(sector_parts(sectors), sector_colors(sectors, pilot or band, sector_rows)):
+            _text(canvas, part, (sx_, ty), ss, color, 2)
+            sx_ += _text_size(part, ss, 2)[0] + gap
     cv2.rectangle(canvas, (x, y), (x + w - 1, y + h - 1), _theme.line, 1)
 
 
@@ -589,12 +621,13 @@ def draw_bar(canvas, measuring, started_at, fb_status, fb_pending, root, n_rx, f
 
 
 def render(workers, measuring, started_at, fb_status, fb_pending, root, message=None, fb_local=False,
-           thinned_fps=None, lap_lists=None, best_walls=None, version=None, marks=None):
+           thinned_fps=None, lap_lists=None, best_walls=None, version=None, marks=None, sector_rows=None):
     """lap_lists は workers と同じ並びで、各 ch のタイム (entries, scroll, total)。
     entries は scroll 行目からの新しい順の (pilot, lap, lap_count, total, wall, void)、total は全部の行数。
     各 ch に4つ目があれば、選んだラップの通過時刻（その行に枠を付ける）。
     best_walls はランキングの BEST LAP（パイロット名 → そのラップの通過時刻）。そのラップを緑にする。
     version はアプリのバージョン（待機中と受信器が無いときに出す）。
+    sector_rows は ranking.compute の最後（映像の下のセクタータイムを全体ベストは紫、自己ベストは緑にする）。
     大きさは set_view で決めたウィンドウの大きさ。上の帯と映像は CANVAS_W×CANVAS_H の配置で描いて拡大縮小し、
     タイムの一覧はウィンドウの大きさのまま描く（文字の大きさを変えない）。"""
     canvas = np.full((CANVAS_H, CANVAS_W, 3), _theme.bg, np.uint8)
@@ -618,7 +651,8 @@ def render(workers, measuring, started_at, fb_status, fb_pending, root, message=
         frame, det, _, last_pass, fps, pilot, qr_pts = w.snapshot()
         draw_tile(canvas, rect, w.band, frame, det, w.no_signal, last_pass, measuring, fps,
                   pilot, qr_pts, sectors=w.sector_display() if hasattr(w, "sector_display") else None,
-                  aspect=QUAD_ASPECT if hasattr(getattr(w, "source", None), "quad") else None)
+                  aspect=QUAD_ASPECT if hasattr(getattr(w, "source", None), "quad") else None,
+                  sector_rows=sector_rows)
     if not measuring:
         draw_standby_banner(canvas, n, version)
     top = canvas[:BAR_H + _video_h(n)]
