@@ -43,6 +43,7 @@ def check_highgui_and_tk(tmp: str) -> None:
         self.after(800, self.destroy)
         orig(self, n)
 
+    sd.prepare_tk_before_opencv()       # アプリの起動（main.run_app）と同じ順にする
     tk.Tk.mainloop = auto_close
     cfg = Config(os.path.join(tmp, "config.yaml")).load()
     img = np.full((360, 640, 3), 80, np.uint8)

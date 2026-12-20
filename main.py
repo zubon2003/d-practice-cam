@@ -834,6 +834,9 @@ def make_missing_voice(config, show=None) -> bool:
 
 def run_app(args):
     config = Config(args.config).load()
+    if sys.platform == "darwin":
+        from app.settings_dialog import prepare_tk_before_opencv
+        prepare_tk_before_opencv()          # Mac: OpenCV の画面より先に Tk を作らないと、設定画面で落ちる
     set_language(config.ui_language())      # 起動時の確認から Tk の画面の言語にする
     if not make_missing_voice(config):      # 日本語の声を作り終わるまでは始めない
         return
