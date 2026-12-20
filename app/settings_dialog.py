@@ -29,20 +29,25 @@ SPEECH_LANG_KEYS = SPEECH_TEXT_KEYS + ("voice",)
 # 5.8GHz の一般的なバンド/ch 名（リストに無い名前も直接入力できる）
 BAND_CHOICES = [f"{b}{n}" for b in "RFEAB" for n in range(1, 9)] + [f"L{n}" for n in range(1, 9)]
 
-_mac_tk_root = None
+_mac_tk_ready = False
 
 
 def prepare_tk_before_opencv() -> None:
-    """Mac では OpenCV の画面より先に Tk を作っておく（ほかの OS では何もしない）。
+    """Mac では OpenCV の画面より先に Tk を1度作っておく（ほかの OS では何もしない）。
     OpenCV が先に Cocoa のアプリ（NSApplication）を作ると、後で Tk を開いたときに
-    「-[NSApplication macOSVersion]: unrecognized selector」で落ちる。Tk が先なら OpenCV はそれを使う。"""
-    global _mac_tk_root
+    「-[NSApplication macOSVersion]: unrecognized selector」で落ちる。Tk が先に作れば、Tk を閉じても
+    Cocoa のアプリは Tk のもののまま残り、OpenCV もそれを使う。
+    作った Tk はすぐ閉じる（開いたままだと、設定画面などの mainloop が閉じても終わらなくなる）。"""
+    global _mac_tk_ready
     import sys
-    if sys.platform != "darwin" or _mac_tk_root is not None:
+    if sys.platform != "darwin" or _mac_tk_ready:
         return
     import tkinter as tk
-    _mac_tk_root = tk.Tk()
-    _mac_tk_root.withdraw()
+    root = tk.Tk()
+    root.withdraw()
+    root.update()
+    root.destroy()
+    _mac_tk_ready = True
 
 
 def ask_clear_laps(passes: int, path: str) -> bool:

@@ -29,12 +29,14 @@ jobs:
 
       - name: Smoke test (OpenCV window, Tk settings dialog, start from source)
         run: python -X utf8 tools/mac_smoke.py
+        timeout-minutes: 5         # 設定画面が閉じないなどで止まったら失敗にする
 
       - name: Build .app
         run: python -X utf8 tools/build_mac.py
 
       - name: Smoke test (.app)
         run: python -X utf8 tools/mac_smoke.py --app
+        timeout-minutes: 5
 
       - uses: actions/upload-artifact@v5
         with:
