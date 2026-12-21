@@ -40,8 +40,8 @@ from app.sound import SoundPlayer
 from app.quad import POSITIONS as QUAD_POSITIONS, QuadSource, tile_rects
 from app.pilot_markers import PILOT_FILE, PilotRegistry
 from app.rank_camera import RankCamera, find_camera
-from app.receivers import (backend_name, capture_target, find_receivers, has_device_names, list_devices,
-                           prepare_media_foundation, signature)
+from app.receivers import (backend_name, capture_target, find_quad, find_receivers, has_device_names, list_devices,
+                           prepare_media_foundation, quad_picked, signature)
 from app import ui
 from app.version import VERSION
 
@@ -129,7 +129,7 @@ class App:
         if cam is not None:
             devices = [d for d in devices if (d.index, d.path) != (cam.index, cam.path)]
         if self.quad_mode():
-            return find_receivers(self.config.quad.get("device_names", []), 1, devices, verbose=verbose)
+            return find_quad(self.config.quad, devices, verbose=verbose)
         rx = self.config.receiver
         return find_receivers(rx.get("device_names", []), int(rx.get("max_count", 4)), devices, verbose=verbose)
 
@@ -224,8 +224,13 @@ class App:
                     idx, backend = capture_target(r, self.capture_api())
                     log.info("HDMI capture: %s (%s)", r.name, backend_name(backend))
                     sources = self.start_quad(idx, backend, r.name, r.path or f"device{r.index}")
-                self.message = None if found else \
-                    f"No HDMI capture found for the 4-in-1 receiver (device names: {', '.join(names)})"
+                qc = self.config.quad
+                if found:
+                    self.message = None
+                elif quad_picked(qc):
+                    self.message = f"HDMI capture not found: {qc.get('device_name') or qc.get('device_path')}"
+                else:
+                    self.message = f"No HDMI capture found for the 4-in-1 receiver (device names: {', '.join(names)})"
             else:
                 sources = []
                 for r in found:

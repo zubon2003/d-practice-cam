@@ -2543,6 +2543,33 @@ def test_quad_receiver():
         # --fps は設定より優先
         assert main_mod.App(cfg, [video], quad=True, fps=30).force_fps == 30
 
+        # HDMI キャプチャを一覧から選ぶ: 選んだもの（USB ポート）だけを使う。空なら従来どおりデバイス名で探す
+        from app.receivers import Receiver, find_quad
+        devs = [Receiver(0, 700, "USB Video", "usb#a"), Receiver(1, 700, "USB Video", "usb#b"),
+                Receiver(2, 700, "Elgato HD60", "usb#c")]
+        assert cfg.quad["device_name"] == "" and cfg.quad["device_path"] == ""
+        assert [Config(os.path.join(d, "new.yaml")).load().band_for(i) for i in range(4)] == ["E2", "E1", "F3", "F5"]
+        assert [r.index for r in find_quad({"device_names": ["USB Video"]}, devs, verbose=False)] == [0]
+        assert [r.index for r in find_quad({"device_names": ["USB Video"], "device_name": "USB Video",
+                                            "device_path": "usb#b"}, devs, verbose=False)] == [1]
+        assert [r.index for r in find_quad({"device_names": ["USB Video"], "device_name": "Elgato HD60",
+                                            "device_path": "usb#gone"}, devs, verbose=False)] == [2]
+        assert find_quad({"device_names": ["USB Video"], "device_name": "nothing"}, devs, verbose=False) == []
+        ch = sd.apply_general(cfg, {**_general_values(cfg), "quad_device_name": "USB Video",
+                                    "quad_device_path": "usb#b"})
+        assert ch["receivers"] and cfg.quad["device_path"] == "usb#b"
+        app = main_mod.App(cfg)
+        orig = main_mod.list_devices
+        main_mod.list_devices = lambda *a, **k: list(devs)
+        try:
+            assert [r.index for r in app.find_devices(verbose=False)] == [1]
+        finally:
+            main_mod.list_devices = orig
+        # 「自動」に戻す
+        assert sd.apply_general(cfg, {**_general_values(cfg), "quad_device_name": "",
+                                      "quad_device_path": ""})["receivers"]
+        assert cfg.quad["device_path"] == ""
+
 
 
 def test_rank_camera():

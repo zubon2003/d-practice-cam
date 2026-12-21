@@ -17,7 +17,7 @@ import time
 import cv2
 import numpy as np
 
-from .receivers import Receiver, list_devices
+from .receivers import Receiver, find_picked
 
 log = logging.getLogger(__name__)
 
@@ -29,20 +29,7 @@ MAX_TRAIL_SEC = 60.0
 
 def find_camera(cfg: dict, devices: list[Receiver] | None = None) -> Receiver | None:
     """設定のカメラを探す。デバイスパスが一致するものを優先し、無ければ名前（部分一致）の最初の1台。"""
-    path = str(cfg.get("device_path") or "")
-    name = str(cfg.get("device_name") or "").strip().lower()
-    if not path and not name:
-        return None
-    devices = list_devices() if devices is None else devices
-    if path:
-        for d in devices:
-            if d.path and d.path == path:
-                return d
-    if name:
-        for d in sorted(devices, key=lambda d: (d.path or "~", d.index)):
-            if name in d.name.lower():
-                return d
-    return None
+    return find_picked(cfg, devices)
 
 
 class Lighten:

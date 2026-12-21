@@ -36,6 +36,9 @@ DEFAULT_CONFIG = {
         "enabled": False,
         # HDMI キャプチャのデバイス名（部分一致、複数可）。最初に見つかった1台を使う
         "device_names": ["USB Video", "USB3.0 Video", "HDMI", "Capture"],
+        # 設定画面の一覧で選んだ HDMI キャプチャ。どちらも空なら device_names で探す
+        "device_name": "",     # デバイス名（部分一致）。device_path が見つからないときに使う
+        "device_path": "",     # デバイスパス（つないでいる USB ポート）
         # 取り込みの解像度（4 分割の1つが 960×540 になる）。720p だと1画面が 640×360 で、OSD の QR が読めない
         "width": 1920,
         "height": 1080,
@@ -62,10 +65,10 @@ DEFAULT_CONFIG = {
     "receiver_bands": {},
     # 上に無い受信器は、ch番号順にこのバンドを使う
     "channels": [
-        {"band": "F1"},
-        {"band": "F4"},
+        {"band": "E2"},
         {"band": "E1"},
-        {"band": "A8"},
+        {"band": "F3"},
+        {"band": "F5"},
     ],
     # api: Windows で UVC 機器（受信器・HDMI キャプチャ・ランキングのカメラ）を読む方式。
     #   mf（Media Foundation、既定）/ dshow（DirectShow）。Media Foundation に出てこない機器（仮想カメラなど）は DirectShow

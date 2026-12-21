@@ -86,6 +86,40 @@ def find_receivers(device_names: list[str], max_count: int = 4,
     return matched[:max_count]
 
 
+def find_picked(cfg: dict, devices: list[Receiver] | None = None) -> Receiver | None:
+    """設定画面で選んだデバイス（device_path / device_name）を探す。デバイスパスが一致するものを優先し、
+    無ければ名前（部分一致）の最初の1台。どちらも空なら None。"""
+    path = str(cfg.get("device_path") or "")
+    name = str(cfg.get("device_name") or "").strip().lower()
+    if not path and not name:
+        return None
+    devices = list_devices() if devices is None else devices
+    if path:
+        for d in devices:
+            if d.path and d.path == path:
+                return d
+    if name:
+        for d in sorted(devices, key=lambda d: (d.path or "~", d.index)):
+            if name in d.name.lower():
+                return d
+    return None
+
+
+def quad_picked(cfg: dict) -> bool:
+    """HDMI キャプチャを設定画面の一覧から選んでいるか（空ならデバイス名で探す）。"""
+    return bool(str(cfg.get("device_path") or "") or str(cfg.get("device_name") or "").strip())
+
+
+def find_quad(cfg: dict, devices: list[Receiver] | None = None, verbose: bool = True) -> list[Receiver]:
+    """HDMI 4 in 1 受信器の HDMI キャプチャ（0 台か 1 台）。一覧で選んだものがあればそれ、無ければデバイス名で探す。"""
+    devices = list_devices() if devices is None else devices
+    if quad_picked(cfg):
+        find_receivers([], 0, devices, verbose=verbose)     # デバイスの一覧をログに出す
+        d = find_picked(cfg, devices)
+        return [d] if d else []
+    return find_receivers(cfg.get("device_names", []), 1, devices, verbose=verbose)
+
+
 def path_key(path: str) -> str:
     """DirectShow のデバイスパスと Media Foundation のシンボリックリンクを比べるための値
     （小文字にして、最後の "#{" から後ろ（インターフェースの GUID）を除く）。"""

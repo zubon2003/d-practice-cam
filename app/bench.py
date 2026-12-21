@@ -27,7 +27,7 @@ from .laptimer import make_detector
 from .pilot_markers import PilotMarkerReader
 from .qr import QRReader
 from .quad import QuadSource, configure_capture, crop, tile_rects
-from .receivers import default_backend, find_receivers, list_devices, path_key
+from .receivers import default_backend, find_quad, find_receivers, list_devices, path_key
 from .video_monitor import classify
 
 BENCH_FILE = "d-practice-cam_bench.txt"
@@ -373,7 +373,7 @@ def run_bench(config, videos: list[str] | None, quad_flag: bool, fps: int | None
             cfg = dict(config.quad)
             if fps:
                 cfg["fps"] = fps
-            devs = find_receivers(config.quad.get("device_names", []), 1, verbose=False)
+            devs = find_quad(config.quad, verbose=False)
         else:
             cfg = dict(config.capture)
             rx = config.receiver

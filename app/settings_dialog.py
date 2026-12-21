@@ -262,7 +262,8 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
         ("device_names", tr("Receiver device names (comma separated)"), ", ".join(config.receiver.get("device_names", []))),
         ("quad_enabled", tr("Use an HDMI 4-in-1 receiver (2x2 split, through an HDMI capture)"),
          (config.data.get("quad") or {}).get("enabled", False)),
-        ("quad_device_names", tr("HDMI capture device names (comma separated)"),
+        ("quad_device", tr("HDMI capture device"), ""),
+        ("quad_device_names", tr("HDMI capture device names (comma separated, when Auto)"),
          ", ".join((config.data.get("quad") or {}).get("device_names", []))),
         ("quad_res", tr("HDMI capture resolution (720p: the OSD QR may not be read)"),
          "720" if int((config.data.get("quad") or {}).get("height", 1080) or 1080) == 720 else "1080"),
@@ -285,10 +286,55 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
     if has_fb:
         general_fields.append(("credentials", tr("Firebase key file path"), fb.get("credentials", "")))
     gvars = {}
+    # HDMI 4 in 1 受信器の HDMI キャプチャ: 一覧から選ぶ（デバイスパス = USB ポートで見分ける）。「自動」はデバイス名で探す
+    qc = config.data.get("quad") or {}
+    qdev = {"name": str(qc.get("device_name") or ""), "path": str(qc.get("device_path") or ""), "devices": []}
+    auto_label = tr("Auto (by the device names below)")
+
+    def quad_choices():
+        try:
+            from .receivers import list_devices
+            qdev["devices"] = list_devices()
+        except Exception:       # 列挙できない環境（テストなど）
+            qdev["devices"] = []
+        labels = [auto_label] + [f"{d.index}: {d.name}" for d in qdev["devices"]]
+        current = auto_label
+        if qdev["name"] or qdev["path"]:
+            current = next((f"{d.index}: {d.name}" for d in qdev["devices"]
+                            if (qdev["path"] and d.path == qdev["path"]) or
+                            (not qdev["path"] and d.name == qdev["name"])), qdev["name"] or qdev["path"])
+            if current not in labels:       # つながっていない: 選んだ名前のまま出す
+                labels.append(current)
+        return labels, current
+
     for r, (key, label, value) in enumerate(general_fields):
         ttk.Label(g, text=label).grid(row=r, column=0, sticky="w", pady=2)
         v = tk.StringVar(value=str(value))
-        if key in ("laprf_enabled", "quad_enabled", "ranking_in_main"):
+        if key == "quad_device":
+            labels, current = quad_choices()
+            v.set(current)
+            qf = ttk.Frame(g)
+            qf.grid(row=r, column=1, sticky="we", pady=2)
+            combo = ttk.Combobox(qf, textvariable=v, values=labels, state="readonly", width=44)
+            combo.pack(side="left", fill="x", expand=True)
+
+            def on_quad_pick(_e=None, combo=combo):
+                i = combo.current()
+                if i <= 0:
+                    if combo.get() == auto_label:
+                        qdev["name"] = qdev["path"] = ""
+                elif i - 1 < len(qdev["devices"]):
+                    d = qdev["devices"][i - 1]
+                    qdev["name"], qdev["path"] = d.name, d.path
+
+            def on_quad_refresh(v=v, combo=combo):
+                labels, current = quad_choices()
+                combo.configure(values=labels)
+                v.set(current)
+
+            combo.bind("<<ComboboxSelected>>", on_quad_pick)
+            ttk.Button(qf, text=tr("Search again"), command=on_quad_refresh).pack(side="left", padx=(6, 0))
+        elif key in ("laprf_enabled", "quad_enabled", "ranking_in_main"):
             v = tk.BooleanVar(value=bool(value))
             ttk.Checkbutton(g, variable=v).grid(row=r, column=1, sticky="w", pady=2)
         elif key in ("marker_type", "theme", "language", "quad_fps", "quad_res", "capture_api"):
@@ -668,6 +714,8 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
                 "device_names": [s.strip() for s in gvars["device_names"].get().split(",") if s.strip()],
                 "quad_enabled": bool(gvars["quad_enabled"].get()),
                 "quad_device_names": [s.strip() for s in gvars["quad_device_names"].get().split(",") if s.strip()],
+                "quad_device_name": qdev["name"],
+                "quad_device_path": qdev["path"],
                 "quad_fps": 60 if gvars["quad_fps"].get() == "60" else 30,
                 "quad_height": 720 if gvars["quad_res"].get() == "720" else 1080,
                 "list_text_pct": _num(gvars["list_text_pct"].get(), float),
@@ -708,7 +756,8 @@ def open_settings(config, track_setting: dict, n_channels: int = 4, preview_anno
                 raise ValueError(tr("Seconds until a trail fades must be 0 or more"))
             if not general["device_names"]:
                 raise ValueError(tr("Enter at least one receiver device name"))
-            if general["quad_enabled"] and not general["quad_device_names"]:
+            picked = general["quad_device_name"] or general["quad_device_path"]
+            if general["quad_enabled"] and not picked and not general["quad_device_names"]:
                 raise ValueError(tr("Enter at least one HDMI capture device name"))
             if general["marker_type"] not in ("aruco", "fgm"):
                 raise ValueError(tr("Marker type must be aruco or fgm"))
@@ -809,6 +858,7 @@ def apply_general(config, general: dict) -> dict:
         changed["receivers"] = True
     quad = config.data.setdefault("quad", {})
     for key, new in (("enabled", general.get("quad_enabled")), ("device_names", general.get("quad_device_names")),
+                     ("device_name", general.get("quad_device_name")), ("device_path", general.get("quad_device_path")),
                      ("fps", general.get("quad_fps")), ("height", general.get("quad_height")),
                      ("width", {720: 1280, 1080: 1920}.get(general.get("quad_height")))):
         if new is not None and quad.get(key) != new:     # HDMI 4 in 1 受信器。変わったら受信器を探し直す

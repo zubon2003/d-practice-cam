@@ -40,10 +40,10 @@ rank_camera:
   fourcc: MJPG
 receiver_bands: {}
 channels:
-- band: F1
-- band: F4
+- band: E2
 - band: E1
-- band: A8
+- band: F3
+- band: F5
 capture:
   width: 640
   height: 480

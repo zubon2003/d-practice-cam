@@ -80,6 +80,9 @@ JA = {
     "Use an HDMI 4-in-1 receiver (2x2 split, through an HDMI capture)":
         "HDMI の 4 in 1 受信器を使う（2×2 の4分割、HDMI キャプチャ経由）",
     "HDMI capture device names (comma separated)": "HDMI キャプチャのデバイス名（カンマ区切り）",
+    "HDMI capture device names (comma separated, when Auto)": "HDMI キャプチャのデバイス名（カンマ区切り。自動のとき）",
+    "HDMI capture device": "HDMI キャプチャ",
+    "Auto (by the device names below)": "自動（下のデバイス名で探す）",
     "HDMI capture frame rate": "HDMI キャプチャの fps",
     "HDMI capture resolution (720p: the OSD QR may not be read)":
         "HDMI キャプチャの解像度（720p は OSD の QR が読めないことがある）",
